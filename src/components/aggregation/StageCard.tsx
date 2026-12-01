@@ -17,9 +17,13 @@
  * - **empty output** — the stage ran and produced zero documents. Flagged in
  *   `warning`, because "where did my data go" is the question the stage editor
  *   exists to answer and a silent empty list doesn't answer it.
+ *
+ * Height: automatic from whichever half needs more room — the body's lines or
+ * the documents it emitted (`stageCardHeight`) — until the user drags the
+ * handle under the card; a double-click on it goes back to automatic.
  */
 
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BetweenHorizontalStart,
@@ -42,7 +46,9 @@ import {
 } from "@/components/ui/select";
 import { PipelineEditor } from "@/components/aggregation/PipelineEditor";
 import { PipelineOutput } from "@/components/aggregation/PipelineOutput";
+import { Sash } from "@/components/shell/Sash";
 import { STAGE_CATALOG } from "@/lib/mongo/stages";
+import { clampManualHeight, stageCardHeight } from "@/lib/mongo/stageOutput";
 import {
   operatorOf,
   withOperator,
@@ -93,14 +99,6 @@ interface Props {
   completion?: MongoCompletionEntry;
 }
 
-/** Editor height from the body's own length: a three-line `$limit` shouldn't
- *  reserve the same space as a thirty-line `$lookup`, and neither should be
- *  allowed to push the next card off screen. */
-function editorHeight(body: string): number {
-  const lines = body.split("\n").length;
-  return Math.min(420, Math.max(120, lines * 19 + 24));
-}
-
 export function StageCard({
   stage,
   index,
@@ -132,7 +130,30 @@ export function StageCard({
 
   const rows = preview?.result?.rows.length ?? 0;
   const emptyOutput = !!preview?.result && rows === 0;
-  const height = editorHeight(stage.body);
+  const showOutput = showPreview && stage.enabled;
+  const autoHeight = stageCardHeight({
+    bodyLines: stage.body.split("\n").length,
+    showOutput,
+    docs: rows,
+    fields: preview?.result?.columns.length ?? 0,
+    truncated: !!preview?.truncated,
+  });
+  /**
+   * A height the user dragged, or `null` for the automatic one. Local state is
+   * enough: the card is keyed by stage id, so a reorder keeps it, and a switch
+   * to text mode and back mints new stages anyway. Double-clicking the handle
+   * hands the card back to the automatic height.
+   */
+  const [manualHeight, setManualHeight] = useState<number | null>(null);
+  const height = manualHeight ?? autoHeight;
+  // The drag adds to whatever is on screen, so read it through a ref: the
+  // handler outlives this render's `height`.
+  const heightRef = useRef(height);
+  heightRef.current = height;
+  const resize = useCallback((delta: number) => {
+    setManualHeight(clampManualHeight(heightRef.current + delta));
+  }, []);
+  const resetHeight = useCallback(() => setManualHeight(null), []);
 
   return (
     <div
@@ -297,6 +318,15 @@ export function StageCard({
             )}
           </PanelGroup>
         </div>
+      )}
+      {!collapsed && (
+        <Sash
+          orientation="horizontal"
+          onResize={resize}
+          onReset={resetHeight}
+          label={t("aggregation.stage.resize")}
+          className="border-t border-border"
+        />
       )}
     </div>
   );

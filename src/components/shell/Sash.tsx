@@ -15,6 +15,7 @@
  * `useSashDrag` — this component is a thin view over it.
  */
 
+import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useSashDrag } from "@/lib/shell/useSashDrag";
 import { cn } from "@/lib/utils";
 
@@ -25,39 +26,56 @@ interface SashProps {
    *  open/close width transition for the duration — a live drag must stay
    *  1:1 with the pointer, never eased. */
   onDraggingChange?: (dragging: boolean) => void;
+  /** Double-click: put the size back to its default (where there is one). */
+  onReset?: () => void;
+  /** What the separator resizes — its accessible name and its tooltip. */
+  label?: string;
   className?: string;
 }
 
-export function Sash({ orientation, onResize, onDraggingChange, className }: SashProps) {
+export function Sash({
+  orientation,
+  onResize,
+  onDraggingChange,
+  onReset,
+  label,
+  className,
+}: SashProps) {
   const { onPointerDown, onPointerMove, onPointerUp } = useSashDrag({
     orientation,
     onResize,
     onDraggingChange,
   });
 
+  // `SimpleTooltip` renders its child untouched when there is no label, so
+  // the shell's sashes are exactly what they were.
   return (
-    <div
-      role="separator"
-      aria-orientation={orientation}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      className={cn(
-        "group shrink-0 select-none",
-        orientation === "vertical"
-          ? "w-1.5 cursor-col-resize"
-          : "h-1.5 cursor-row-resize",
-        className,
-      )}
-    >
-      {/* Rounded ends and the brand accent on hover/drag: a separator the user
-          can grab is an affordance, and the brand language wants those blue and
-          soft-cornered rather than a square grey bar. */}
+    <SimpleTooltip label={label}>
       <div
+        role="separator"
+        aria-orientation={orientation}
+        aria-label={label}
+        onDoubleClick={onReset}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
         className={cn(
-          "h-full w-full rounded-full bg-transparent transition-colors duration-150 group-hover:bg-brand/40 group-active:bg-brand/60",
+          "group shrink-0 select-none",
+          orientation === "vertical"
+            ? "w-1.5 cursor-col-resize"
+            : "h-1.5 cursor-row-resize",
+          className,
         )}
-      />
-    </div>
+      >
+        {/* Rounded ends and the brand accent on hover/drag: a separator the user
+            can grab is an affordance, and the brand language wants those blue and
+            soft-cornered rather than a square grey bar. */}
+        <div
+          className={cn(
+            "h-full w-full rounded-full bg-transparent transition-colors duration-150 group-hover:bg-brand/40 group-active:bg-brand/60",
+          )}
+        />
+      </div>
+    </SimpleTooltip>
   );
 }

@@ -37,6 +37,9 @@ interface Props {
   emptyLabel: string;
   /** The sample hit the preview limit — the real output is larger. */
   truncated?: boolean;
+  /** What an empty result says. Defaults to the stage card's wording; the
+   *  whole-pipeline pane speaks about the pipeline instead. */
+  noDocumentsLabel?: string;
   className?: string;
 }
 
@@ -46,6 +49,7 @@ export function PipelineOutput({
   error,
   emptyLabel,
   truncated,
+  noDocumentsLabel,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -168,7 +172,7 @@ export function PipelineOutput({
           showTypes={grid.listShowTypes}
           lineNumbers={grid.listLineNumbers}
           copyToClipboard={(text) => void copyToClipboard(text)}
-          emptyLabel={t("aggregation.noDocuments")}
+          emptyLabel={noDocumentsLabel ?? t("aggregation.noDocuments")}
         />
       </div>
       {truncated && (
