@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Aggregation editor: the whole pipeline's output under the stages.** In
+  stage mode the result of the aggregation could only be read on the last
+  card. A **Result** button in the toolbar now opens a panel below the stage
+  list, split 60/40 and resizable like the query editor's results, with the
+  output of the last enabled stage and its document count. It is on by
+  default and updates as you edit, like every other preview on the tab.
+  - The switch that used to read **Preview** in stage mode now reads
+    **Output per stage**, since it shows or hides each card's own output and
+    no longer the only one.
+  - A pipeline whose last card is switched off now ends at the last enabled
+    stage, both in the panel and in the error shown when every output is
+    hidden; it used to look at the disabled card and show nothing.
+  - Documents only for now: a table view of the output is planned for 1.41.
+
+### Changed
+
+- **Aggregation editor: each stage's output gets the room it needs.** A
+  card's height came only from the lines of its body, so a three-line `$match`
+  or `$limit` squeezed its output into 120 px whatever it held. It now takes
+  whichever half needs more room — the editor or the documents the stage
+  emitted — between 220 and 480 px while the output is shown. When that is not
+  enough, drag the handle under the card; double-click it to go back to the
+  automatic height.
+
 ## [1.40.0] — 2026-11-21
 
 ### Added

@@ -39,6 +39,7 @@ import {
   Braces,
   Code2,
   Database,
+  PanelBottom,
   Plus,
   RefreshCw,
   Save,
@@ -50,6 +51,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
+import { SimpleTooltip } from "@/components/ui/tooltip";
 import {
   Select,
   SelectContent,
@@ -64,7 +66,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown";
 import { PipelineEditor } from "@/components/aggregation/PipelineEditor";
-import { PipelineOutput } from "@/components/aggregation/PipelineOutput";
+import { PipelineResultPane } from "@/components/aggregation/PipelineResultPane";
 import { StageCard } from "@/components/aggregation/StageCard";
 import { StageRail } from "@/components/aggregation/StageRail";
 import { SaveViewDialog } from "@/components/aggregation/dialogs/SaveViewDialog";
@@ -76,6 +78,7 @@ import {
   toStageInputs,
   type PipelineStage,
 } from "@/lib/mongo/pipeline";
+import { pipelineOutput } from "@/lib/mongo/stageOutput";
 import { api } from "@/lib/tauri";
 import type { MongoCompletionEntry } from "@/lib/monaco/monacoMongo";
 import {
@@ -140,7 +143,11 @@ export function AggregationTab({
   const [text, setText] = useState("[\n  { $match: {} }\n]");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
+  /** Each stage card's own output column ("Output per stage"). */
   const [showPreview, setShowPreview] = useState(true);
+  /** Stage mode's bottom panel with the whole pipeline's output. Text mode
+   *  always shows its output beside the editor, so this only applies there. */
+  const [showResult, setShowResult] = useState(true);
   const [sampleSize, setSampleSize] = useState(10);
   const [previewing, setPreviewing] = useState(false);
   /** Previews keyed by **stage id**, never by index. A preview run is aligned
@@ -257,8 +264,8 @@ export function AggregationTab({
    *  not close over the first render's pipeline (same ref pattern the query
    *  editor uses for its Monaco commands). */
   const previewInput = useMemo(
-    () => ({ editorMode, stages, text, source, sampleSize, showPreview }),
-    [editorMode, stages, text, source, sampleSize, showPreview],
+    () => ({ editorMode, stages, text, source, sampleSize }),
+    [editorMode, stages, text, source, sampleSize],
   );
   const previewRef = useRef(previewInput);
   previewRef.current = previewInput;
@@ -327,9 +334,15 @@ export function AggregationTab({
       .finally(finish);
   }, [connectionId]);
 
+  /** Whether anything on screen needs a preview: a stage card's output, the
+   *  result panel (stage mode) or the output beside the text editor — which
+   *  the text mode shows whenever the per-stage switch is on, as before. */
+  const previewWanted =
+    showPreview || (editorMode === "stages" && showResult);
+
   useEffect(() => {
     if (loading) return;
-    if (!showPreview) {
+    if (!previewWanted) {
       // Drop what was on screen rather than leaving it: the rail's per-stage
       // counts would otherwise keep answering "how many documents does this
       // stage emit" with numbers from a pipeline that has since been edited.
@@ -339,7 +352,7 @@ export function AggregationTab({
     }
     const id = setTimeout(runPreview, PREVIEW_DEBOUNCE_MS);
     return () => clearTimeout(id);
-  }, [previewInput, runPreview, showPreview, loading]);
+  }, [previewInput, runPreview, previewWanted, loading]);
 
   // ---------------------------------------------------------------------
   // Stage editing
@@ -565,9 +578,10 @@ export function AggregationTab({
     return <div className="p-4 text-xs text-destructive">{loadError}</div>;
   }
 
-  const finalPreview = stages.length
-    ? stagePreviews.get(stages[stages.length - 1].id)
-    : undefined;
+  // The last *enabled* stage's output — a switched-off final card is not part
+  // of the pipeline. `null` when no stage is enabled.
+  const output = pipelineOutput(stages, stagePreviews);
+  const finalPreview = output?.preview;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -713,9 +727,29 @@ export function AggregationTab({
               htmlFor={`${tabId}-show-preview`}
               className="text-2xs font-normal text-muted-foreground"
             >
-              {t("aggregation.preview")}
+              {/* In stage mode the switch governs each card's own output
+                  column — the whole pipeline's output has its own panel now,
+                  so the label says which of the two it is. In text mode there
+                  is only one output, and it is still "Preview". */}
+              {editorMode === "stages"
+                ? t("aggregation.stageOutput")
+                : t("aggregation.preview")}
             </Label>
           </div>
+          {editorMode === "stages" && (
+            <SimpleTooltip label={t("aggregation.resultPanelHint")}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={cn("h-7 text-xs", showResult && "bg-secondary")}
+                aria-pressed={showResult}
+                onClick={() => setShowResult((v) => !v)}
+              >
+                <PanelBottom className="mr-1.5 h-3.5 w-3.5" />
+                {t("aggregation.resultPanel")}
+              </Button>
+            </SimpleTooltip>
+          )}
         </div>
       </div>
 
@@ -738,94 +772,126 @@ export function AggregationTab({
 
       {/* Body */}
       {editorMode === "stages" ? (
-        <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
-          {stages.map((stage, i) => (
-            <div
-              key={stage.id}
-              ref={(el) => {
-                cardRefs.current[i] = el;
-              }}
-            >
-              <StageCard
-                stage={stage}
-                index={i}
-                preview={stagePreviews.get(stage.id)}
-                previewing={previewing}
-                showPreview={showPreview}
-                collapsed={collapsed.has(stage.id)}
-                dragging={dragIndex === i}
-                dropTarget={
-                  dropIndex === i && dragIndex !== null && dragIndex !== i
-                }
-                onChange={(body) => updateStage(stage.id, body)}
-                onFormat={() => void formatStage(stage.id)}
-                onToggleEnabled={() =>
-                  setStages((prev) =>
-                    prev.map((s) =>
-                      s.id === stage.id ? { ...s, enabled: !s.enabled } : s,
-                    ),
-                  )
-                }
-                onToggleCollapsed={() =>
-                  setCollapsed((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(stage.id)) next.delete(stage.id);
-                    else next.add(stage.id);
-                    return next;
-                  })
-                }
-                onInsertBefore={() => insertStageAt(i)}
-                onDuplicate={() => duplicateStageAt(i)}
-                onDelete={() =>
-                  setStages((prev) => prev.filter((s) => s.id !== stage.id))
-                }
-                onRun={runPreview}
-                onDragStart={() => setDragIndex(i)}
-                onDragOver={() => setDropIndex(i)}
-                onDragEnd={() => {
-                  if (dragIndex !== null && dropIndex !== null) {
-                    moveStage(dragIndex, dropIndex);
-                  }
-                  setDragIndex(null);
-                  setDropIndex(null);
-                }}
-                completion={completion}
-              />
-            </div>
-          ))}
-
-          <button
-            onClick={addStage}
-            className={cn(
-              "flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border",
-              "py-3 text-xs text-muted-foreground transition-colors hover:border-brand/50 hover:text-brand",
-            )}
+        // The stage list over the pipeline's output, like the query editor's
+        // editor over its results (60/40). Panels that come and go inside one
+        // group need a stable `id` and `order`, or the library mixes up
+        // their saved sizes.
+        <PanelGroup direction="vertical" className="min-h-0 flex-1">
+          <Panel
+            id="stages"
+            order={1}
+            defaultSize={showResult ? 60 : 100}
+            minSize={20}
           >
-            <Plus className="h-3.5 w-3.5" />
-            {t("aggregation.addStage")}
-          </button>
+            <div className="h-full space-y-2 overflow-auto p-2">
+              {stages.map((stage, i) => (
+                <div
+                  key={stage.id}
+                  ref={(el) => {
+                    cardRefs.current[i] = el;
+                  }}
+                >
+                  <StageCard
+                    stage={stage}
+                    index={i}
+                    preview={stagePreviews.get(stage.id)}
+                    previewing={previewing}
+                    showPreview={showPreview}
+                    collapsed={collapsed.has(stage.id)}
+                    dragging={dragIndex === i}
+                    dropTarget={
+                      dropIndex === i && dragIndex !== null && dragIndex !== i
+                    }
+                    onChange={(body) => updateStage(stage.id, body)}
+                    onFormat={() => void formatStage(stage.id)}
+                    onToggleEnabled={() =>
+                      setStages((prev) =>
+                        prev.map((s) =>
+                          s.id === stage.id ? { ...s, enabled: !s.enabled } : s,
+                        ),
+                      )
+                    }
+                    onToggleCollapsed={() =>
+                      setCollapsed((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(stage.id)) next.delete(stage.id);
+                        else next.add(stage.id);
+                        return next;
+                      })
+                    }
+                    onInsertBefore={() => insertStageAt(i)}
+                    onDuplicate={() => duplicateStageAt(i)}
+                    onDelete={() =>
+                      setStages((prev) => prev.filter((s) => s.id !== stage.id))
+                    }
+                    onRun={runPreview}
+                    onDragStart={() => setDragIndex(i)}
+                    onDragOver={() => setDropIndex(i)}
+                    onDragEnd={() => {
+                      if (dragIndex !== null && dropIndex !== null) {
+                        moveStage(dragIndex, dropIndex);
+                      }
+                      setDragIndex(null);
+                      setDropIndex(null);
+                    }}
+                    completion={completion}
+                  />
+                </div>
+              ))}
 
-          {/* The last stage's output IS the pipeline's output, so stage mode
-              needs no separate "final result" panel — but it does need to say
-              so when the pipeline is empty. */}
-          {stages.length === 0 && (
-            <div className="py-8 text-center text-xs text-muted-foreground">
-              {t("aggregation.emptyPipeline")}
+              <button
+                onClick={addStage}
+                className={cn(
+                  "flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border",
+                  "py-3 text-xs text-muted-foreground transition-colors hover:border-brand/50 hover:text-brand",
+                )}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("aggregation.addStage")}
+              </button>
+
+              {/* Say so when the pipeline is empty: there is nothing for the
+                  result panel or any card to show. */}
+              {stages.length === 0 && (
+                <div className="py-8 text-center text-xs text-muted-foreground">
+                  {t("aggregation.emptyPipeline")}
+                </div>
+              )}
+              {/* Guarded on both outputs being hidden: the last stage's own card
+                  (per-stage column) or the result panel already shows this exact
+                  error — repeating it here duplicated every stage-level error the
+                  moment the failing stage was also the last one (the common case
+                  with a short pipeline). With both hidden, nothing else shows it,
+                  and this is the only place a failure surfaces. Since the result
+                  panel can't show anything while it is hidden either, this keeps
+                  the old behaviour of the per-stage switch alone. */}
+              {!showPreview && !showResult && finalPreview?.error && (
+                <div className="rounded-lg bg-destructive/10 p-3 font-mono text-2xs text-destructive">
+                  {finalPreview.error}
+                </div>
+              )}
             </div>
+          </Panel>
+          {showResult && (
+            <>
+              <PanelResizeHandle className="h-px bg-border transition-colors hover:bg-brand/40" />
+              <Panel id="result" order={2} defaultSize={40} minSize={15}>
+                <PipelineResultPane
+                  result={finalPreview?.result ?? null}
+                  error={finalPreview?.error ?? null}
+                  loading={previewing}
+                  truncated={finalPreview?.truncated}
+                  afterStage={output?.stageNumber}
+                  emptyLabel={
+                    output
+                      ? t("aggregation.previewPending")
+                      : t("aggregation.noEnabledStages")
+                  }
+                />
+              </Panel>
+            </>
           )}
-          {/* Guarded on `!showPreview`: when the per-stage output column is
-              visible, the last stage's own card already shows this exact
-              error in its `PipelineOutput` — repeating it here duplicated
-              every stage-level error the moment the failing stage was also
-              the last one (the common case with a short pipeline). With the
-              preview column hidden, no card shows anything at all, and this
-              is the only place a failure surfaces. */}
-          {!showPreview && finalPreview?.error && (
-            <div className="rounded-lg bg-destructive/10 p-3 font-mono text-2xs text-destructive">
-              {finalPreview.error}
-            </div>
-          )}
-        </div>
+        </PanelGroup>
       ) : (
         <PanelGroup direction="horizontal" className="min-h-0 flex-1">
           <Panel defaultSize={showPreview ? 55 : 100} minSize={30}>
@@ -844,18 +910,12 @@ export function AggregationTab({
             <>
               <PanelResizeHandle className="w-px bg-border transition-colors hover:bg-brand/40" />
               <Panel defaultSize={45} minSize={20}>
-                <div className="flex h-full flex-col">
-                  <div className="border-b border-border px-3 py-1 text-3xs uppercase tracking-wider text-muted-foreground">
-                    {t("aggregation.outputTitle")}
-                  </div>
-                  <PipelineOutput
-                    className="min-h-0 flex-1"
-                    result={textResult}
-                    error={pipelineError}
-                    loading={previewing}
-                    emptyLabel={t("aggregation.previewPending")}
-                  />
-                </div>
+                <PipelineResultPane
+                  result={textResult}
+                  error={pipelineError}
+                  loading={previewing}
+                  emptyLabel={t("aggregation.previewPending")}
+                />
               </Panel>
             </>
           )}

@@ -8,6 +8,35 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ## [Sin publicar]
 
+### Añadido
+
+- **Editor de agregaciones: la salida de todo el pipeline debajo de las
+  etapas.** En el modo Etapas, el resultado de la agregación solo se veía en
+  la última tarjeta. Ahora un botón **Resultado** en la barra abre un panel
+  debajo de la lista de etapas, partido 60/40 y redimensionable como los
+  resultados del editor de consultas, con la salida de la última etapa activa
+  y su número de documentos. Está abierto por defecto y se actualiza mientras
+  escribes, como el resto de vistas previas de la pestaña.
+  - El interruptor que en el modo Etapas decía **Vista previa** ahora dice
+    **Salida por etapa**, porque muestra u oculta la salida de cada tarjeta y
+    ya no es la única.
+  - Un pipeline con la última tarjeta desactivada termina ahora en la última
+    etapa activa, tanto en el panel como en el error que se muestra con todas
+    las salidas ocultas; antes miraba la tarjeta desactivada y no mostraba
+    nada.
+  - De momento solo en documentos: la vista en tabla está prevista para la
+    1.41.
+
+### Cambiado
+
+- **Editor de agregaciones: la salida de cada etapa tiene el sitio que
+  necesita.** La altura de una tarjeta salía solo de las líneas de su cuerpo,
+  así que un `$match` o un `$limit` de tres líneas metía su salida en 120 px,
+  tuviera lo que tuviera. Ahora toma la mitad que más sitio pida (el editor o
+  los documentos que devolvió la etapa), entre 220 y 480 px mientras se
+  muestra la salida. Si no basta, arrastra el tirador de debajo de la tarjeta;
+  con doble clic vuelve a la altura automática.
+
 ## [1.40.0] — 2026-11-21
 
 ### Añadido

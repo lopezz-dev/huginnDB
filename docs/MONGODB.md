@@ -284,7 +284,14 @@ open the same surface.
 - The **preview** runs as you type, on a debounce, over a bounded sample (the
   **Sample** control), and each stage card shows what *its* prefix of the
   pipeline emitted. So you see where a stage stopped matching, not just the
-  final output.
+  final output. **Output per stage** shows or hides those per-card outputs.
+- A card is as tall as whichever half needs more room — its body or the
+  documents it emitted. Drag the handle under a card to resize it;
+  double-click the handle to go back to the automatic height.
+- **Result** opens a panel under the stages with the whole pipeline's output:
+  the output of the last *enabled* stage, which the header names. Like the
+  query editor's results, it can be resized against the stage list. Text mode
+  shows the same panel beside the editor.
 - **`$out` and `$merge` are refused**, in previews and in saved views alike. The
   preview runs while you type; a write stage would overwrite a real collection
   mid-edit.
