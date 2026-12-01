@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.40.1] — 2026-12-01
+
 ### Added
 
 - **Aggregation editor: the whole pipeline's output under the stages.** In
