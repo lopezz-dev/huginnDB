@@ -827,6 +827,35 @@ En cualquiera de los dos casos, una respuesta vacía significa que el
 muestreador de Pulse nunca se ha ejecutado para esa conexión — actívalo en
 Ajustes, espera una lectura o dos, y pregunta de nuevo.
 
+## SQL: llegar a otra base de datos del mismo servidor
+
+Una conexión de SQL Server, MySQL o Postgres está ligada a una base de datos
+(su `database` en `list_connections`), o a ninguna. Para trabajar en otra base
+del mismo servidor, pasa `database` a `list_tables`, `describe_table`,
+`list_indexes`, `browse_table`, `run_query`, `run_queries`, `run_write`,
+`run_writes`, `insert_row`, `update_cell`, `delete_rows`, `save_view`,
+`drop_view` o `pulse_explain`. El conector abre una sesión en esa base igual
+que el explorador de esquema cuando la expandes, y la conserva para la
+siguiente llamada. `schema` sigue siendo lo que es en SQL: un espacio de
+nombres dentro de la base (`dbo`, `public`), nunca la base en sí.
+
+- Con HuginnDB abierto, la app abre esa sesión y la cuenta en el presupuesto
+  de conexiones del servidor como cualquier base que expandas en el
+  explorador.
+- Sin la app, el conector la abre él mismo y necesita sitio en su propio
+  presupuesto: con el `--max-connections 2` por defecto, el pool de la propia
+  conexión ya lo ocupa entero y la llamada se rechaza diciéndolo. Abre la app,
+  sube `--max-connections` o nombra la base en la sentencia
+  (`SELECT … FROM otra_bd.dbo.clientes`).
+- Una base que la política de la organización oculta a la IA se rechaza antes
+  de abrir ninguna sesión.
+- SQLite rechaza `database`: un fichero es una sola base.
+
+Hasta la 1.40, un `database` pasado a una conexión SQL se ignoraba sin
+avisar y la llamada respondía con la base propia de la conexión. Además, ahora
+toda herramienta rechaza, nombrándolo, un argumento que no admite en lugar de
+descartarlo.
+
 ## MongoDB: apuntar a una base de datos en una conexión multi-base
 
 Una conexión de MongoDB sin base de datos por defecto (`list_connections`

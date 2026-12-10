@@ -631,6 +631,20 @@ async fn dispatch(
         .await?;
         return Ok(Value::Null);
     }
+    // A request addressed to a per-database view opens that view below, and the
+    // policy check `execute` runs only asks about the relation, or — for
+    // discovery — the endpoint, which ignores the database. So the database
+    // itself is asked about here, before anything is dialled: the connector
+    // names a view for any database a client asks for, and a database the AI's
+    // role hides must not get a session at all.
+    if let Some((_, database)) = crate::state::split_database_view(&target) {
+        crate::policy::require(
+            state,
+            &target,
+            &crate::policy::Need::Database(database.to_string()),
+            crate::policy::Subject::Ai,
+        )?;
+    }
     crate::commands::connection::ensure_database_view(app, state, None, &target).await;
     crate::bridge::exec::execute(state, &BridgeSink { app }, request).await
 }

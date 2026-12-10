@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **MCP connector: a database named on a SQL connection is reached, not
+  silently ignored.** On SQL Server, MySQL and Postgres the connector dropped a
+  `database` argument without a word — `run_query` documented it as MongoDB
+  only, and `list_tables` or `browse_table` did not have one at all, so it was
+  discarded as an unknown field. The call then answered from the connection's
+  own database as if it were the one asked for. On a server that holds one
+  database per installation of the same application, every table name matched
+  and the rows looked right, so nothing showed they came from somewhere else.
+  - `database` now works on `list_tables`, `describe_table`, `list_indexes`,
+    `browse_table`, the `run_*` tools, the row writes, `save_view`, `drop_view`
+    and `pulse_explain`. The connector opens a session in that database the
+    way the schema explorer does when you expand it; with the app closed it
+    needs room in its own `--max-connections` budget, and says so when there
+    is none.
+  - A database the managed policy hides from the AI is refused before a
+    session is opened, on the connector's side and on the app's.
+  - Every tool refuses an argument it does not take, naming it, instead of
+    dropping it. A client that guessed a parameter now gets an error rather
+    than an answer that ignored it.
+  - SQLite refuses `database`; on MongoDB it is accepted alongside `schema`,
+    which still names the database there. See `docs/MCP.md`.
+
 ### Changed
 
 - **Managed policy: free MongoDB reads work under a rule that limits
