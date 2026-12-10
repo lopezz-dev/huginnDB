@@ -74,7 +74,7 @@ export function createHereEntries(
       section: "create",
       icon: SquareTerminal,
       label: t("schema.context.newQueryHere"),
-      locked: lock("freeSql"),
+      locked: lock("freeRead"),
       onSelect: a.newQuery,
     },
   ];

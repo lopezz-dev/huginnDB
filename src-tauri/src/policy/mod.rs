@@ -33,11 +33,11 @@ mod source;
 
 pub use enforce::{
     access, app_lock, enforce, filter_databases, filter_databases_for, filter_tables,
-    filter_tables_for, free_sql_blocked, relation_access, require, status, tool_downloads,
-    LockPolicy, PolicyAccess, PolicyStatus, RelationAccess,
+    filter_tables_for, free_read_blocked, free_sql_blocked, relation_access, require, status,
+    tool_downloads, LockPolicy, PolicyAccess, PolicyStatus, RelationAccess,
 };
 pub use model::Subject;
-pub use resolve::Need;
+pub use resolve::{statement_needs, Need};
 // Only the MCP sidecar's `list_connections` asks this.
 #[cfg(feature = "mcp")]
 pub use enforce::reachable_by_ai;

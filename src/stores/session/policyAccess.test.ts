@@ -41,6 +41,7 @@ function conn(id: string, managed = true): ConnectionAccess {
     managed,
     visible: true,
     freeSql: false,
+    freeRead: false,
     verbs: ["select"],
     export: false,
     monitor: false,

@@ -375,11 +375,19 @@ pub async fn run(
     // can say which tables a query touches. Left out rather than offered and
     // refused, for the same reason as above — `bridge::exec` still refuses it
     // behind this.
-    let free_sql_blocked = crate::ai::exec::resolve_connection(connection, &state.profiles.read())
-        .is_ok_and(|id| crate::policy::free_sql_blocked(state, &id));
-    if free_sql_blocked {
-        catalogue.retain(|spec| spec.name != tools::RUN_QUERY && spec.name != tools::PULSE_EXPLAIN);
-    }
+    // On MongoDB a read whose collections are known is judged collection by
+    // collection instead (ADR #145), so `run_query` can stay where the plan of
+    // a free statement (`pulse_explain`) cannot.
+    let policy_id = crate::ai::exec::resolve_connection(connection, &state.profiles.read()).ok();
+    let blocked = |check: fn(&crate::state::AppState, &str) -> bool| {
+        policy_id.as_deref().is_some_and(|id| check(state, id))
+    };
+    let free_read_blocked = blocked(crate::policy::free_read_blocked);
+    let free_sql_blocked = blocked(crate::policy::free_sql_blocked);
+    catalogue.retain(|spec| {
+        !(free_read_blocked && spec.name == tools::RUN_QUERY
+            || free_sql_blocked && spec.name == tools::PULSE_EXPLAIN)
+    });
     let runtime = AiRuntime {
         endpoint_trust: endpoint_trust_of(scope),
         max_context_rows: limits.max_context_rows,

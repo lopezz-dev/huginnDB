@@ -2155,6 +2155,7 @@
       "freeSql": "Free-form queries",
       "freeSqlOn": "allowed",
       "freeSqlOff": "disabled — the rule is limited to some databases or relations, and a query's text cannot be checked against that",
+      "freeSqlReads": "reads only, on the collections this rule names — on MongoDB each read is checked against the collections it touches",
       "humanGuardrail": "For people, the app applies the policy as a guardrail: someone who holds a database password can still use another client. A database user per person, with matching grants, is what closes that.",
       "connectionCounts": "{{total}} connections · {{managed}} with rules · {{unmatched}} without",
       "searchPlaceholder": "Filter connections",
@@ -2184,6 +2185,7 @@
       },
       "freeSqlShortOn": "yes",
       "freeSqlShortOff": "no",
+      "freeSqlShortReads": "reads",
       "summaryTitle": "Status",
       "columns": {
         "insert": "Insert columns",
@@ -4185,6 +4187,7 @@
     "what": {
       "read": "reading this",
       "freeSql": "free-form queries here",
+      "freeRead": "queries here",
       "insert": "adding rows here",
       "update": "editing rows here",
       "delete": "deleting rows here",

@@ -120,7 +120,7 @@ export function tableMenu(ctx: TableMenuContext): MenuSpec {
         section: "create",
         icon: SquareTerminal,
         label: t("schema.context.newQueryOnTable"),
-        locked: lock("freeSql"),
+        locked: lock("freeRead"),
         onSelect: () => a.onOpenQuery(table),
       },
       ...editEntries(ctx, kind, ddlLock),

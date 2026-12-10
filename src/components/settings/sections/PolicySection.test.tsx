@@ -60,6 +60,7 @@ function status(over: Partial<PolicyStatus> = {}): PolicyStatus {
             human: ["select", "insert", "update"],
             ai: ["select"],
             freeSql: false,
+            freeRead: false,
             columns: { insert: null, update: null },
           },
         ],
@@ -137,6 +138,7 @@ describe("PolicySection", () => {
                 human: ["select"],
                 ai: ["select"],
                 freeSql: true,
+                freeRead: true,
                 columns: { insert: null, update: null },
               },
             ]

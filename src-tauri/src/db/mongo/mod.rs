@@ -27,6 +27,7 @@ pub mod aggregation;
 pub mod indexes;
 pub mod pulse;
 pub mod query;
+pub mod reach;
 pub mod schema;
 pub mod shell;
 pub mod values;

@@ -113,7 +113,7 @@ describe("tableMenu", () => {
     const lock = (need: string) => `no ${need}`;
     const spec = tableMenu(ctx({ lock }));
     expect(find(spec, "open").locked).toBe("no read");
-    expect(find(spec, "newQuery").locked).toBe("no freeSql");
+    expect(find(spec, "newQuery").locked).toBe("no freeRead");
     expect(find(spec, "editStructure").locked).toBe("no read");
     expect(find(spec, "importFile").locked).toBe("no insert");
     for (const id of ["rename", "empty", "drop"]) expect(find(spec, id).locked).toBe("no ddl");

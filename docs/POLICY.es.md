@@ -22,9 +22,11 @@ que el conector funcione solo.
 los comandos que la app lanza contra una base de datos comprueban antes los
 permisos `human` de la persona: el explorador solo muestra lo que su rol puede
 ver, una escritura que no tiene permitida se rechaza, y las consultas libres
-—el editor de consultas, la expresión escrita a mano del panel de consulta, el
-cuerpo de una vista, un pipeline de MongoDB que une otras colecciones— se
-rechazan en una regla que limita relaciones. Es un guardarraíl y no un muro, y
+(el editor de consultas, la expresión escrita a mano del panel de consulta, el
+cuerpo de una vista) se rechazan en una regla que limita relaciones, salvo las
+lecturas de MongoDB, que se comprueban contra cada colección que leen (ver
+[Consultas libres en una regla limitada](#consultas-libres-en-una-regla-limitada)).
+Es un guardarraíl y no un muro, y
 conviene decir claramente por qué: una persona que tiene la contraseña de la
 base de datos puede abrir otro cliente y saltarse HuginnDB por completo. La
 forma de que las restricciones de las personas no se puedan saltar es que cada
@@ -233,6 +235,38 @@ todas las tablas que toca: las vistas, las funciones, el SQL dinámico y los
 catálogos del sistema como `INFORMATION_SCHEMA` o `master` serían formas de
 saltarse la restricción. Una regla sobre un servidor entero mantiene las
 consultas libres, con los límites de sus permisos.
+
+**Las lecturas de MongoDB son la excepción.** Un comando de mongosh no es texto
+opaco: una vez que HuginnDB lo ha interpretado, dice qué colección lee y cuáles
+más trae un `$lookup`, `$graphLookup` o `$unionWith`, también dentro de
+pipelines anidados y de las ramas de `$facet`. Por eso, en una regla limitada,
+una **lectura** libre de MongoDB (`find`, `countDocuments`, `distinct`, un
+`aggregate` que no escribe) se permite si el rol puede leer todas las
+colecciones que nombra, y se rechaza, nombrando la colección, si no puede. Vale
+igual para el `run_query` de la IA, el editor de consultas y el editor de
+agregaciones. Por ejemplo, con esta regla:
+
+```json
+{
+  "endpoint": { "driver": "mongodb", "host": "10.0.0.5", "port": 27017 },
+  "databases": ["nexus"],
+  "relations": { "allow": ["workOrder", "workOrderTask"] },
+  "human": ["select", "insert", "update"],
+  "ai": ["select"]
+}
+```
+
+`db.workOrderTask.countDocuments({ status: "Open" })` y un `$lookup` de
+`workOrderTask` a `workOrder` se ejecutan; `db.payroll.find({})` y un
+`$unionWith: "payroll"` se rechazan. Las *escrituras* libres de MongoDB siguen
+la norma de arriba, igual que todo lo que HuginnDB no puede garantizar: un
+`$lookup` a otra base de datos o una etapa que informa de todo el servidor
+(`$currentOp`, `$listCatalog`, `$queryStats` y similares). El terminal
+`mongosh`, más abajo, no entra: lo que se escribe ahí no se puede comprobar.
+
+**No hace falta** una segunda regla sin límites para dar a un rol lecturas
+libres en MongoDB: esa regla abre a la lectura todas las colecciones del
+servidor, diga lo que diga la primera.
 
 **Los límites por columna cierran las escrituras libres, no las lecturas.** Con
 una regla que limita `columns.update`, un `UPDATE` libre se rechaza por el mismo

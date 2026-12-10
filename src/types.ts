@@ -1663,6 +1663,11 @@ export interface RulePolicy {
   /** What the AI effectively gets: `ai ∩ human`. */
   ai: string[];
   freeSql: boolean;
+  /**
+   * Free-text reads: `freeSql`, plus a scoped rule that grants reading on
+   * MongoDB, where each read is judged by the collections it names (ADR #145).
+   */
+  freeRead: boolean;
   /** The rule's own column limits, as written. */
   columns: ColumnScope;
 }
@@ -1699,7 +1704,14 @@ export interface ConnectionAccess {
   managed: boolean;
   /** Whether the person may use it (and, for a view id, its database). */
   visible: boolean;
+  /** Free text of any kind: the SQL file import, a view's body, mongosh. */
   freeSql: boolean;
+  /**
+   * A free-text read — what the query editor needs to open. Wider than
+   * `freeSql` on MongoDB only, where each read is judged by the collections it
+   * names (ADR #145).
+   */
+  freeRead: boolean;
   /** An upper bound: one relation may allow less (`policy_relation_access`). */
   verbs: PolicyVerb[];
   export: boolean;

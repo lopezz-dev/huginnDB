@@ -873,7 +873,7 @@ function ResultLine({
   result: PreviewState;
 }) {
   const { t } = useTranslation();
-  const editorLock = usePolicyLock(connectionId, "freeSql");
+  const editorLock = usePolicyLock(connectionId, "freeRead");
   const [expanded, setExpanded] = useState(false);
   const [plan, setPlan] = useState<PlanState | null>(null);
   // A plan read for an earlier draft describes a different query: drop it

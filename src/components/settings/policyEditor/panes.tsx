@@ -384,7 +384,14 @@ export function PreviewPane({
                       {c.ai.visible ? verbsText(c.ai, t("settings.policy.nothing")) : "—"}
                     </td>
                     <td className="px-3 py-1 text-center">
-                      <Mark on={c.human.freeSql} label={t("settings.policy.freeSql")} />
+                      <Mark on={c.human.freeRead} label={t("settings.policy.freeSql")} />
+                      {/* MongoDB under a scoped rule: reads only, each checked
+                          against the collections it names (ADR #145). */}
+                      {c.human.freeRead && !c.human.freeSql && (
+                        <span className="ml-1 text-3xs text-muted-foreground">
+                          {t("settings.policy.freeSqlShortReads")}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-1 font-mono text-2xs">{c.dbUser ?? "—"}</td>
                   </tr>

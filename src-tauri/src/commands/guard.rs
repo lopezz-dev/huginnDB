@@ -108,13 +108,12 @@ pub(crate) fn read(
 }
 
 /// Free text the person typed — SQL, or mongosh — needing whatever it does.
-/// Refused outright under a rule that limits which relations may be seen (D3).
+/// Refused outright under a rule that limits which relations may be seen (D3),
+/// except a mongosh read whose collections are known, judged collection by
+/// collection (ADR #145) — `policy::statement_needs` decides, as it does for
+/// the AI.
 pub(crate) fn free_sql(state: &AppState, connection_id: &str, text: &str) -> AppResult<()> {
-    require(
-        state,
-        connection_id,
-        Need::FreeSql(crate::db::classify::verbs_of(text)),
-    )
+    require(state, connection_id, crate::policy::statement_needs(text))
 }
 
 /// A `mongosh` session signed in as the connection (`commands::terminal`).
@@ -136,17 +135,28 @@ pub(crate) fn free_export(state: &AppState, connection_id: &str) -> AppResult<()
 }
 
 /// Several statements run as one batch (the editor's "run all", a SQL file
-/// import): whatever any of them does.
+/// import): whatever any of them does. The free text among them is asked for
+/// as one need, so a refusal names every verb at once; each mongosh read
+/// whose collections are known is judged on its own (ADR #145).
 pub(crate) fn free_sql_batch(
     state: &AppState,
     connection_id: &str,
     statements: &[String],
 ) -> AppResult<()> {
-    let verbs = statements
-        .iter()
-        .map(|s| crate::db::classify::verbs_of(s))
-        .fold(Verbs::NONE, |all, v| all | v);
-    require(state, connection_id, Need::FreeSql(verbs))
+    let mut free: Option<Verbs> = None;
+    let mut reads = Vec::new();
+    for statement in statements {
+        match crate::policy::statement_needs(statement) {
+            Need::FreeSql(verbs) => free = Some(free.unwrap_or(Verbs::NONE) | verbs),
+            read => reads.push(read),
+        }
+    }
+    if let Some(verbs) = free {
+        require(state, connection_id, Need::FreeSql(verbs))?;
+    }
+    reads
+        .into_iter()
+        .try_for_each(|need| require(state, connection_id, need))
 }
 
 /// A pipeline or query the person wrote that only reads, but may read *other*
@@ -177,29 +187,36 @@ pub(crate) fn raw_filter(
 
 /// A MongoDB pipeline over `source`.
 ///
-/// It reads `source` — and, through `$lookup` / `$unionWith` / `$graphLookup`,
-/// any other collection it names, which a text scan of the pipeline cannot
-/// check against the policy's relation globs any better than it can a SQL
-/// query. So a pipeline that joins is free SQL (D3); one that does not is a
-/// read of its source, and keeps working under a scoped rule. The scan is
-/// deliberately naive: the stage name anywhere, a string literal included,
-/// counts — the direction that refuses too much, never too little.
+/// It reads `source` and every collection a `$lookup` / `$graphLookup` /
+/// `$unionWith` names, nested pipelines and `$facet` branches included —
+/// read off the parsed stages by `db::mongo::reach`, the structure the
+/// executor runs, and checked one by one (ADR #145). A pipeline whose reach
+/// cannot be told (a cross-database `from`, a server-wide stage) is free SQL
+/// (D3).
+///
+/// `bodies` are stage bodies or whole pipeline texts, parsed as the executor
+/// parses them. One that does not parse is skipped: the executor refuses it
+/// too, and stops the preview there, so it never runs.
 pub(crate) fn pipeline<'a>(
     state: &AppState,
     connection_id: &str,
     source: &str,
     bodies: impl IntoIterator<Item = &'a str>,
 ) -> AppResult<()> {
-    read(state, connection_id, None, source)?;
-    let joins = bodies.into_iter().any(|b| {
-        ["$lookup", "$unionWith", "$graphLookup"]
+    let stages: Vec<_> = bodies
+        .into_iter()
+        .filter_map(|body| crate::db::mongo::aggregation::parse_pipeline_text(body).ok())
+        .flatten()
+        .collect();
+    match crate::db::mongo::reach::of_pipeline(source, &stages) {
+        Some(collections) => collections
             .iter()
-            .any(|s| b.contains(s))
-    });
-    if joins {
-        free_read(state, connection_id)?;
+            .try_for_each(|name| read(state, connection_id, None, name)),
+        None => {
+            read(state, connection_id, None, source)?;
+            free_read(state, connection_id)
+        }
     }
-    Ok(())
 }
 
 /// Pulse, sessions, users and privileges.
@@ -728,16 +745,37 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_pipeline_is_free_sql_only_when_it_joins() {
+    fn a_pipeline_needs_every_collection_it_reaches() {
         let Some(state) = managed_state() else { return };
         assert!(pipeline(&state, "erp", "invoices", ["{ $match: { a: 1 } }"]).is_ok());
+        // A join into a visible collection is a read of both (ADR #145).
         assert!(pipeline(
             &state,
             "erp",
             "invoices",
-            ["{ $lookup: { from: \"payroll\", as: \"p\" } }"]
+            ["{ $lookup: { from: \"v_invoice_totals\", as: \"t\" } }"]
+        )
+        .is_ok());
+        // Into a hidden one, refused by its name.
+        let err = pipeline(
+            &state,
+            "erp",
+            "invoices",
+            ["{ $lookup: { from: \"payroll\", as: \"p\" } }"],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("payroll"), "{err}");
+        // Nested, in a whole-pipeline text, it is found all the same.
+        assert!(pipeline(
+            &state,
+            "erp",
+            "invoices",
+            ["[{ $facet: { a: [{ $unionWith: \"payroll\" }] } }]"]
         )
         .is_err());
+        // A reach it cannot vouch for is free SQL, refused under this rule.
+        assert!(pipeline(&state, "erp", "invoices", ["{ $listCatalog: {} }"]).is_err());
         // Its source has to be readable either way.
         assert!(pipeline(&state, "erp", "payroll", ["{ $match: {} }"]).is_err());
     }

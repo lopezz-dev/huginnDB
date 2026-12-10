@@ -364,6 +364,7 @@ function ConnectionRow({
   const humanPerms = [...new Set(connection.rules.flatMap((r) => r.human))];
   const aiPerms = [...new Set(connection.rules.flatMap((r) => r.ai))];
   const freeSql = connection.rules.some((r) => r.freeSql);
+  const freeRead = connection.rules.some((r) => r.freeRead);
   const Chevron = open ? ChevronDown : ChevronRight;
 
   return (
@@ -390,7 +391,9 @@ function ConnectionRow({
             freeSql: t(
               freeSql
                 ? "settings.policy.freeSqlShortOn"
-                : "settings.policy.freeSqlShortOff",
+                : freeRead
+                  ? "settings.policy.freeSqlShortReads"
+                  : "settings.policy.freeSqlShortOff",
             ),
           })}
         </span>
@@ -465,7 +468,9 @@ function RuleBlock({ rule }: { rule: RulePolicy }) {
         {t(
           rule.freeSql
             ? "settings.policy.freeSqlOn"
-            : "settings.policy.freeSqlOff",
+            : rule.freeRead
+              ? "settings.policy.freeSqlReads"
+              : "settings.policy.freeSqlOff",
         )}
       </dd>
     </dl>
