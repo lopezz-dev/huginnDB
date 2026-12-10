@@ -8,6 +8,31 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ## [Sin publicar]
 
+### Corregido
+
+- **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en
+  vez de ignorarse en silencio.** En SQL Server, MySQL y Postgres el conector
+  descartaba el argumento `database` sin avisar: `run_query` lo documentaba
+  como solo de MongoDB, y `list_tables` o `browse_table` ni siquiera lo tenían,
+  así que se tiraba como campo desconocido. La llamada respondía entonces con
+  la base propia de la conexión como si fuera la pedida. En un servidor con
+  una base por cada instalación de la misma aplicación, todos los nombres de
+  tabla coincidían y las filas parecían correctas, así que nada indicaba que
+  venían de otra parte.
+  - `database` funciona ahora en `list_tables`, `describe_table`,
+    `list_indexes`, `browse_table`, las herramientas `run_*`, las escrituras de
+    filas, `save_view`, `drop_view` y `pulse_explain`. El conector abre una
+    sesión en esa base igual que el explorador de esquema al expandirla; con
+    la app cerrada necesita sitio en su propio presupuesto de
+    `--max-connections`, y lo dice cuando no lo hay.
+  - Una base que la política gestionada oculta a la IA se rechaza antes de
+    abrir ninguna sesión, tanto en el conector como en la app.
+  - Toda herramienta rechaza, nombrándolo, un argumento que no admite en lugar
+    de descartarlo. Un cliente que adivinó un parámetro recibe ahora un error,
+    no una respuesta que lo ignoró.
+  - SQLite rechaza `database`; en MongoDB se acepta junto a `schema`, que
+    sigue nombrando allí la base. Ver `docs/MCP.md`.
+
 ### Cambiado
 
 - **Política gestionada: las lecturas libres de MongoDB funcionan en una regla

@@ -305,13 +305,86 @@ fn clamp_secs(n: i64) -> u32 {
     u32::try_from(n.max(0)).unwrap_or(u32::MAX)
 }
 
+/// How much of a server's budget a pool this process opens asks for: a
+/// connection's own pool takes what is left, a per-database view only the
+/// floor (see `Huginn::open_local_view`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PoolShare {
+    Whole,
+    Floor,
+}
+
+/// Where a call names its data, once the driver has said what the database
+/// it named means. Built only by [`target_of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target<'a> {
+    /// The connection itself: no database named, or the one it is bound to.
+    Connection,
+    /// A database on a MongoDB connection: the parent's client, re-tagged.
+    MongoDatabase(&'a str),
+    /// Another database on a SQL server: a per-database view with a session
+    /// of its own, as the explorer opens.
+    SqlDatabase(&'a str),
+}
+
+/// What a call's `schema` and `database` arguments address on a connection
+/// with this `driver`, bound to `bound` (`""` when none).
+///
+/// Pure on purpose: it is the rule that decides whether a named database is
+/// honoured, refused or — as it used to be on every SQL driver — dropped, and
+/// a rule like that is tested on its own, not through a pool. On MongoDB
+/// `schema` has always named the database, so it still does, and the two may
+/// not disagree. On SQL `schema` is a namespace inside the database and plays
+/// no part here. SQLite has one database per file, so naming another is an
+/// error rather than a no-op that would answer for the file it has.
+fn target_of<'a>(
+    driver: crate::state::Driver,
+    bound: &str,
+    schema: Option<&'a str>,
+    database: Option<&'a str>,
+) -> Result<Target<'a>, String> {
+    use crate::state::Driver;
+    let named = |v: Option<&'a str>| v.map(str::trim).filter(|s| !s.is_empty());
+    let (schema, database) = (named(schema), named(database));
+    match driver {
+        Driver::Mongo => match (database, schema) {
+            (Some(db), Some(s)) if db != s => Err(format!(
+                "`database` ({db:?}) and `schema` ({s:?}) both name the MongoDB database and \
+                 disagree; pass only `database`"
+            )),
+            (Some(db), _) | (None, Some(db)) => Ok(Target::MongoDatabase(db)),
+            (None, None) => Ok(Target::Connection),
+        },
+        Driver::Sqlite => match database {
+            None => Ok(Target::Connection),
+            Some(db) => Err(format!(
+                "a SQLite connection is one database file, so `database` ({db:?}) cannot point \
+                 it elsewhere; omit it"
+            )),
+        },
+        Driver::Postgres | Driver::Mysql | Driver::MsSql => match database {
+            Some(db) if db != bound => Ok(Target::SqlDatabase(db)),
+            _ => Ok(Target::Connection),
+        },
+    }
+}
+
 /// Tool-argument shapes. Each derives [`Deserialize`] (so the `Parameters`
 /// wrapper can parse the JSON-RPC `arguments`) and `JsonSchema` via rmcp's
 /// re-exported `schemars` (so the tool advertises a schema to the client).
+///
+/// Every one is `deny_unknown_fields`, and that is a safety property, not
+/// tidiness. serde's default drops an argument it does not know, so a client
+/// that guessed a parameter — `database` on a tool that had none — got an
+/// ordinary answer computed without it: rows from the connection's own
+/// database presented as rows from the one it asked for. Refusing the call
+/// names the field and lists the ones that exist (and the schema advertises
+/// `additionalProperties: false`, so a client can know before it asks).
 mod args {
     use super::Deserialize;
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Connection {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -320,6 +393,7 @@ mod args {
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct CancelQuery {
         /// The connection the read runs on: the same name or id it was sent
         /// to with `run_query` / `run_queries`.
@@ -330,19 +404,27 @@ mod args {
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Tables {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
         /// by `list_connections`; prefer the name.
         pub connection_id: String,
         /// For MongoDB only: the database to list collections from, when the
-        /// connection has no database bound; see [`Table::schema`]. Ignored
-        /// for SQL drivers (a connection is already bound to one database).
+        /// connection has no database bound; see [`Table::schema`]. On SQL
+        /// drivers use `database` instead.
         #[serde(default)]
         pub schema: Option<String>,
+        /// The database to work in, when it is not the one the connection is
+        /// bound to (`list_connections`' `database`; `list_databases` names
+        /// the others). SQL Server, MySQL and Postgres open a session in it;
+        /// on MongoDB it is the database name. Refused on SQLite.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Table {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -356,9 +438,14 @@ mod args {
         #[serde(default)]
         pub schema: Option<String>,
         pub table: String,
+        /// The database the table is in, when it is not the one the
+        /// connection is bound to. See `list_tables`' `database`.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Query {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -369,9 +456,9 @@ mod args {
         /// (`db.<collection>.find({...})`) for MongoDB. Rejected otherwise
         /// unless the server runs with `--allow-writes`.
         pub sql: String,
-        /// MongoDB only: the database `sql`'s `db.<collection>...` should
-        /// target, when the connection has no database bound (see
-        /// `list_connections`' `database` field). Ignored for SQL drivers.
+        /// The database to run in, when it is not the one the connection is
+        /// bound to (`list_connections`' `database` field). On MongoDB, the
+        /// database `db.<collection>...` targets. Refused on SQLite.
         #[serde(default)]
         pub database: Option<String>,
     }
@@ -382,14 +469,14 @@ mod args {
 
     /// Arguments for `run_queries`.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Queries {
         /// Connection name (or id) from `list_connections`.
         pub connection_id: String,
         /// Read-only statements, each run as `run_query` would. Results come
         /// back in the same order.
         pub queries: Vec<String>,
-        /// MongoDB only: database to target when the connection has none
-        /// bound.
+        /// Database to run in, when not the connection's own.
         #[serde(default)]
         pub database: Option<String>,
     }
@@ -398,6 +485,7 @@ mod args {
     ///
     /// `#[schemars(inline)]` for the reason [`RowValueArg`] gives (issue #83).
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     #[schemars(inline)]
     pub struct WriteArg {
         /// One INSERT / UPDATE / DELETE (or MongoDB insert/update/replace/
@@ -411,6 +499,7 @@ mod args {
 
     /// Arguments for `run_writes`.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Writes {
         /// Connection name (or id) from `list_connections`.
         pub connection_id: String,
@@ -420,8 +509,7 @@ mod args {
         /// the same call. Results come back in the same order.
         #[serde(default)]
         pub verify: Vec<String>,
-        /// MongoDB only: database to target when the connection has none
-        /// bound.
+        /// Database to run in, when not the connection's own.
         #[serde(default)]
         pub database: Option<String>,
         /// Seconds the call may run before it is cancelled and rolled back
@@ -434,6 +522,7 @@ mod args {
 
     /// Arguments for `run_script`.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Script {
         /// Connection name (or id) from `list_connections`. SQL only.
         pub connection_id: String,
@@ -459,6 +548,7 @@ mod args {
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Browse {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -479,9 +569,14 @@ mod args {
         /// `limit`.
         #[serde(default, deserialize_with = "super::lenient_opt_i64")]
         pub offset: Option<i64>,
+        /// The database the table is in, when it is not the one the
+        /// connection is bound to. See `list_tables`' `database`.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct Privileges {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -492,6 +587,7 @@ mod args {
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct PulseMetrics {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -506,6 +602,7 @@ mod args {
     }
 
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct PulseExplain {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -531,9 +628,8 @@ mod args {
         // `explain_mode` turns it into the typed value the bridge carries.
         #[serde(default)]
         pub verbosity: Option<String>,
-        /// MongoDB only: the database `sample`'s `db.<collection>...` should
-        /// target, when the connection has no database bound. Ignored for
-        /// SQL drivers. Same field `run_query` takes for the same reason.
+        /// The database to explain in, when it is not the one the connection
+        /// is bound to. Same field `run_query` takes for the same reason.
         #[serde(default)]
         pub database: Option<String>,
     }
@@ -581,6 +677,7 @@ mod args {
     /// clients' schema ingestion doesn't expect. Inlining keeps the object
     /// schema written directly where it's used.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     #[schemars(inline)]
     pub struct RowValueArg {
         /// Column name.
@@ -597,6 +694,7 @@ mod args {
 
     /// Arguments for the `insert_row` write tool.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct InsertRow {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -612,11 +710,16 @@ mod args {
         pub pk_column: Option<String>,
         /// Columns to populate.
         pub values: Vec<RowValueArg>,
+        /// The database the table is in, when it is not the one the
+        /// connection is bound to.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     /// Arguments for the `update_cell` write tool — updates one column of the
     /// single row addressed by the full primary key.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct UpdateCell {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -638,11 +741,16 @@ mod args {
         /// Optional raw column type (e.g. `"BIT"`); safe to omit.
         #[serde(default)]
         pub column_type: Option<String>,
+        /// The database the table is in, when it is not the one the
+        /// connection is bound to.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     /// Arguments for the `delete_rows` write tool. Each entry in
     /// `pk_value_rows` is one full-PK tuple, parallel to `pk_columns`.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct DeleteRows {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -657,6 +765,10 @@ mod args {
         /// `pk_columns`.
         #[schemars(schema_with = "pk_value_rows_schema")]
         pub pk_value_rows: Vec<Vec<serde_json::Value>>,
+        /// The database the table is in, when it is not the one the
+        /// connection is bound to.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     /// Arguments for the `save_view` write tool — creates, redefines or renames
@@ -669,6 +781,7 @@ mod args {
     /// carries a MongoDB pipeline as *text* rather than as structured JSON (see
     /// its own note).
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct SaveView {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -707,10 +820,15 @@ mod args {
         /// Allowed on a read-only connection.
         #[serde(default)]
         pub preview: bool,
+        /// The database the view is in, when it is not the one the
+        /// connection is bound to.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     /// Arguments for the `drop_view` write tool.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct DropView {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -725,6 +843,10 @@ mod args {
         /// share one namespace, so the catalog is checked before anything is
         /// dropped.
         pub view: String,
+        /// The database the view is in, when it is not the one the
+        /// connection is bound to.
+        #[serde(default)]
+        pub database: Option<String>,
     }
 
     /// Arguments for the `create_index` write tool (MongoDB only).
@@ -736,6 +858,7 @@ mod args {
     /// bool, number or null, and the struct is assembled into the backend DTO
     /// by the tool body.
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct CreateIndex {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -791,6 +914,7 @@ mod args {
 
     /// Arguments for the `drop_index` write tool (MongoDB only).
     #[derive(Debug, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
     pub struct DropIndex {
         /// The connection to work on: its **name** as shown in HuginnDB
         /// (matched case-insensitively), or its profile id. Both are reported
@@ -1455,7 +1579,38 @@ impl Huginn {
     /// Split out from `ensure_connected` so it can be tested without reading the
     /// real `profiles.json` (convention #52).
     async fn open_local(&self, profile: crate::state::ConnectionProfile) -> AppResult<()> {
-        let id = profile.id.as_str();
+        let id = profile.id.clone();
+        self.open_local_as(&id, profile, PoolShare::Whole).await
+    }
+
+    /// Open this process's own pool on `database_view` for [`Self::sql_view`]:
+    /// the connection's profile with its database replaced, registered as
+    /// `<connection_id>::db::<name>`, the way the app's `open_database_view`
+    /// does it.
+    ///
+    /// It reserves only the floor of the server's budget, because the parent
+    /// pool has already reserved the rest — and with this connector's default
+    /// budget that leaves nothing, so the first view is refused with a message
+    /// that says how to get it (open the app, or raise `--max-connections`).
+    /// Shrinking every parent to make room would cost each call that never
+    /// names a database; failing loudly costs only the one that does.
+    async fn open_local_view(
+        &self,
+        view_id: &str,
+        profile: crate::state::ConnectionProfile,
+    ) -> AppResult<()> {
+        self.open_local_as(view_id, profile, PoolShare::Floor).await
+    }
+
+    /// The body of [`Self::open_local`] and [`Self::open_local_view`]: dial
+    /// `profile` and register the pool under `id`. `profile.id` stays the
+    /// connection's own, since it is what the keychain is keyed by.
+    async fn open_local_as(
+        &self,
+        id: &str,
+        profile: crate::state::ConnectionProfile,
+        share: PoolShare,
+    ) -> AppResult<()> {
         let open_lock = self.state.open_lock(id);
         let _opening = open_lock.lock().await;
         // As the app does: the person's own database user, when one is in force.
@@ -1491,17 +1646,39 @@ impl Huginn {
         // since the two cannot see each other's pools.
         let budget = crate::db::pool::endpoint_budget(&profile, self.config.max_connections)
             .min(self.config.max_connections);
+        let (requested, floor) = match share {
+            PoolShare::Whole => (budget, 1),
+            PoolShare::Floor => (
+                crate::db::pool::MIN_MAX_CONNECTIONS,
+                crate::db::pool::MIN_MAX_CONNECTIONS,
+            ),
+        };
         let grant = match crate::db::endpoint::EndpointKey::for_profile(&profile) {
             Some(key) => Some(
                 self.state
                     .endpoints
-                    .reserve(&key, budget, budget, 1)
+                    .reserve(&key, requested, budget, floor)
                     .map_err(|e| {
-                        crate::error::AppError::TooManyConnections(format!(
-                            "this MCP connector's budget for {} is spent ({}/{} in use). Raise \
-                             --max-connections, or the connection's limit in HuginnDB.",
-                            e.label, e.in_use, e.budget
-                        ))
+                        crate::error::AppError::TooManyConnections(match share {
+                            PoolShare::Whole => format!(
+                                "this MCP connector's budget for {} is spent ({}/{} in use). \
+                                 Raise --max-connections, or the connection's limit in \
+                                 HuginnDB.",
+                                e.label, e.in_use, e.budget
+                            ),
+                            PoolShare::Floor => format!(
+                                "reaching database {:?} needs a pool of its own on {}, and this \
+                                 MCP connector's budget there is spent ({}/{} in use). Open \
+                                 HuginnDB (it serves the connector and opens the database for \
+                                 it), raise --max-connections to at least {}, or name the \
+                                 database in the query itself (database.schema.table).",
+                                profile.database,
+                                e.label,
+                                e.in_use,
+                                e.budget,
+                                e.in_use + crate::db::pool::MIN_MAX_CONNECTIONS
+                            ),
+                        })
                     })?,
             ),
             None => None,
@@ -1510,11 +1687,17 @@ impl Huginn {
             Some(g) => crate::db::pool::PoolLimits::granted(g.amount()),
             None => crate::db::pool::PoolLimits::default(),
         };
+        // A view rides its connection's tunnel when that one has one up, as the
+        // app's views do: no second SSH handshake per database.
+        let route = match self.state.connections.read().tunnel_port(&profile.id) {
+            Some(port) if id != profile.id => crate::db::pool::TunnelRoute::Through(port),
+            _ => crate::db::pool::TunnelRoute::Dial(ssh_secret),
+        };
         let (pool, ssh_handle) =
-            crate::db::pool::open_pool(&profile, &password, ssh_secret, known_hosts, limits)
+            crate::db::pool::open_pool_routed(&profile, &password, route, known_hosts, limits)
                 .await?;
         self.state.connections.write().insert(
-            profile.id.clone(),
+            id.to_string(),
             ActivePool {
                 _ssh: ssh_handle,
                 _endpoint: grant,
@@ -1541,64 +1724,109 @@ impl Huginn {
         }
     }
 
-    /// Resolve which connection id a table-scoped (or `run_query`) call
-    /// should actually address. For every driver except MongoDB this is
-    /// always just `connection_id` unchanged — `schema` only ever meant a
-    /// SQL namespace within the already-connected database. For MongoDB,
-    /// `connection_id` may have no database bound at all (a multi-database
-    /// connection, `list_connections`' `database: ""`) — the desktop app
-    /// handles this by opening a synthetic per-database pool when the user
-    /// expands a database in the explorer
-    /// ([`crate::commands::connection::open_database_view`]); the MCP server
-    /// has no equivalent gesture, so `schema` (or `run_query`'s `database`)
-    /// is the caller's only way to say which database a Mongo table/query
-    /// call targets. Reuses the same pure, headless-safe resolver the
-    /// desktop command calls into
-    /// ([`crate::commands::connection::resolve_mongo_database_view`]).
-    async fn resolve_mongo_target(
+    /// Resolve which connection id a call should actually address, given the
+    /// database it names — the tool's `database`, or on MongoDB its `schema`.
+    ///
+    /// The desktop app reaches a database other than the connection's own by
+    /// opening a per-database view when the user expands it in the explorer
+    /// ([`crate::commands::connection::open_database_view`]), registered as
+    /// `<connection_id>::db::<name>`. The MCP has no such gesture, so the
+    /// argument is the caller's only way to say which database it means, and
+    /// [`target_of`] decides, per driver, what that comes to.
+    ///
+    /// This used to apply to MongoDB only, and on every SQL driver a named
+    /// database was dropped: the call ran on the connection's own database and
+    /// answered as if it were the one asked for. On a server whose databases
+    /// share one schema — an application installed once per customer — every
+    /// table name matched, the rows looked right, and nothing said they came
+    /// from somewhere else. Now a SQL database is reached through the same
+    /// view the explorer opens, or the call is refused; never silently
+    /// redirected.
+    ///
+    /// Reads the driver from `self.state.profiles`, which
+    /// [`Self::ensure_connected`] has just refreshed from disk — every caller
+    /// runs it first, and reading the in-memory copy keeps this testable
+    /// without the developer's own `profiles.json` (convention #52).
+    async fn resolve_target(
         &self,
         connection_id: &str,
         schema: Option<&str>,
+        database: Option<&str>,
     ) -> Result<String, ErrorData> {
-        let Some(db) = schema.filter(|db| !db.is_empty()) else {
-            return Ok(connection_id.to_string());
-        };
-        // Asked of whoever owns the pool: with the bridge up that is the app,
-        // and this process's own connection map is empty. Reached only when a
-        // schema was actually supplied — the four connection-scoped tools pass
-        // `None` and would otherwise pay a bridge round trip to be told
-        // something the next line ignores.
-        let is_mongo = self
-            .call(
-                BridgeRequest::IsMongo {
-                    connection_id: connection_id.to_string(),
-                },
-                false,
-            )
-            .await
-            .map_err(to_err)?
-            .as_bool()
-            .unwrap_or(false);
-        match is_mongo {
-            true => self
-                .call(
-                    BridgeRequest::ResolveMongoTarget {
-                        connection_id: connection_id.to_string(),
-                        database: db.to_string(),
-                    },
-                    false,
-                )
-                .await
-                .map_err(to_err)?
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| {
-                    to_err(crate::error::AppError::InvalidInput(
-                        "resolve_mongo_target returned a non-string id".into(),
-                    ))
-                }),
-            false => Ok(connection_id.to_string()),
+        let profile = self
+            .state
+            .profiles
+            .read()
+            .iter()
+            .find(|p| p.id == connection_id)
+            .cloned()
+            .ok_or_else(|| {
+                to_err(crate::error::AppError::NotFound(format!(
+                    "profile {connection_id}"
+                )))
+            })?;
+        let target = target_of(profile.driver, &profile.database, schema, database)
+            .map_err(|why| ErrorData::invalid_params(why, None))?;
+        match target {
+            Target::Connection => Ok(connection_id.to_string()),
+            Target::MongoDatabase(db) => self.mongo_view(connection_id, db).await,
+            Target::SqlDatabase(db) => self.sql_view(&profile, db).await,
         }
+    }
+
+    /// The per-database id for a MongoDB connection, from whoever owns the
+    /// pool: a view on Mongo only re-tags the parent's client, so there is
+    /// nothing to open.
+    async fn mongo_view(&self, connection_id: &str, database: &str) -> Result<String, ErrorData> {
+        self.call(
+            BridgeRequest::ResolveMongoTarget {
+                connection_id: connection_id.to_string(),
+                database: database.to_string(),
+            },
+            false,
+        )
+        .await
+        .map_err(to_err)?
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| {
+            to_err(crate::error::AppError::InvalidInput(
+                "resolve_mongo_target returned a non-string id".into(),
+            ))
+        })
+    }
+
+    /// The per-database view id for a SQL connection, opened here when this
+    /// process owns its pools.
+    ///
+    /// The policy is asked first, on either path: the endpoint check that
+    /// opened the connection ignores the database, and a view on a database
+    /// the AI's role hides must not be dialled at all. With the bridge up the
+    /// app owns the pools and opens the view itself when the request arrives
+    /// (`bridge::server::dispatch` → `ensure_database_view`), asking the same
+    /// question on its side; this process holds no pool then, which is how
+    /// the two paths are told apart without another round trip.
+    async fn sql_view(
+        &self,
+        parent: &crate::state::ConnectionProfile,
+        database: &str,
+    ) -> Result<String, ErrorData> {
+        let view_id = crate::state::database_view_id(&parent.id, database);
+        crate::policy::require(
+            &self.state,
+            &view_id,
+            &crate::policy::Need::Database(database.to_string()),
+            crate::policy::Subject::Ai,
+        )
+        .map_err(to_err)?;
+        if self.state.connections.read().contains(&parent.id) {
+            let mut child = parent.clone();
+            child.database = database.to_string();
+            self.open_local_view(&view_id, child)
+                .await
+                .map_err(to_err)?;
+        }
+        Ok(view_id)
     }
 
     /// The whole body of a read-only tool: reopen the pool if it was reaped,
@@ -1606,10 +1834,10 @@ impl Huginn {
     /// request, serialise the answer.
     ///
     /// Eight tools spelled this out, and the middle step is the reason it is
-    /// worth sharing: a MongoDB connection with no database bound needs
-    /// `schema` folded into a synthetic per-database id before the request is
-    /// built, and a tool that forgets to do so does not fail — it answers for
-    /// the wrong database, or for none. `build` receives that resolved id so
+    /// worth sharing: a named database (`database`, or `schema` on MongoDB)
+    /// has to be folded into a per-database id before the request is built,
+    /// and a tool that forgets to do so does not fail — it answers for the
+    /// wrong database, or for none. `build` receives that resolved id so
     /// there is no way to construct the request without it.
     ///
     /// Read-only by construction: `call(.., false)` skips the audit log, which
@@ -1620,13 +1848,14 @@ impl Huginn {
         &self,
         connection_id: &str,
         schema: Option<&str>,
+        database: Option<&str>,
         build: F,
     ) -> Result<CallToolResult, ErrorData>
     where
         F: FnOnce(String) -> BridgeRequest,
     {
         self.ensure_connected(connection_id).await.map_err(to_err)?;
-        let target = self.resolve_mongo_target(connection_id, schema).await?;
+        let target = self.resolve_target(connection_id, schema, database).await?;
         let out = self.call(build(target), false).await.map_err(to_err)?;
         ok_json(&out)
     }
@@ -1693,7 +1922,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.database.as_deref())
+            .resolve_target(&a.connection_id, None, a.database.as_deref())
             .await?;
 
         // Classify the statement into its required tier. `classify_statement`
@@ -2034,7 +2263,7 @@ impl Huginn {
         Parameters(mut a): Parameters<args::Connection>,
     ) -> Result<CallToolResult, ErrorData> {
         a.connection_id = self.canonical_connection(&a.connection_id)?;
-        self.read_tool(&a.connection_id, None, |connection_id| {
+        self.read_tool(&a.connection_id, None, None, |connection_id| {
             BridgeRequest::ListDatabases { connection_id }
         })
         .await
@@ -2054,9 +2283,12 @@ impl Huginn {
         Parameters(mut a): Parameters<args::Tables>,
     ) -> Result<CallToolResult, ErrorData> {
         a.connection_id = self.canonical_connection(&a.connection_id)?;
-        self.read_tool(&a.connection_id, a.schema.as_deref(), |connection_id| {
-            BridgeRequest::ListTables { connection_id }
-        })
+        self.read_tool(
+            &a.connection_id,
+            a.schema.as_deref(),
+            a.database.as_deref(),
+            |connection_id| BridgeRequest::ListTables { connection_id },
+        )
         .await
     }
 
@@ -2086,14 +2318,18 @@ impl Huginn {
             connection_id,
             schema,
             table,
+            database,
         } = a;
-        self.read_tool(&connection_id, schema.as_deref(), |connection_id| {
-            BridgeRequest::GetTableStructure {
+        self.read_tool(
+            &connection_id,
+            schema.as_deref(),
+            database.as_deref(),
+            |connection_id| BridgeRequest::GetTableStructure {
                 connection_id,
                 schema: schema.clone(),
                 table,
-            }
-        })
+            },
+        )
         .await
     }
 
@@ -2111,14 +2347,18 @@ impl Huginn {
             connection_id,
             schema,
             table,
+            database,
         } = a;
-        self.read_tool(&connection_id, schema.as_deref(), |connection_id| {
-            BridgeRequest::ListIndexes {
+        self.read_tool(
+            &connection_id,
+            schema.as_deref(),
+            database.as_deref(),
+            |connection_id| BridgeRequest::ListIndexes {
                 connection_id,
                 schema: schema.clone(),
                 table,
-            }
-        })
+            },
+        )
         .await
     }
 
@@ -2295,7 +2535,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.database.as_deref())
+            .resolve_target(&a.connection_id, None, a.database.as_deref())
             .await?;
         let cap = self.row_cap(&a.connection_id);
         let budget = ReadBudget::start(self.config.read_timeout_secs);
@@ -2419,7 +2659,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.database.as_deref())
+            .resolve_target(&a.connection_id, None, a.database.as_deref())
             .await?;
         // Against the profile, never the resolved target — see `run_statement`.
         self.require_verbs(&a.connection_id, write_batch::verbs_of_writes(&writes))?;
@@ -2570,7 +2810,7 @@ impl Huginn {
         let (schema, table) = (a.schema, a.table);
         self.ensure_connected(&policy_id).await.map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&policy_id, schema.as_deref())
+            .resolve_target(&policy_id, schema.as_deref(), a.database.as_deref())
             .await?;
         let value = self
             .call(
@@ -2602,7 +2842,7 @@ impl Huginn {
         Parameters(mut a): Parameters<args::Connection>,
     ) -> Result<CallToolResult, ErrorData> {
         a.connection_id = self.canonical_connection(&a.connection_id)?;
-        self.read_tool(&a.connection_id, None, |connection_id| {
+        self.read_tool(&a.connection_id, None, None, |connection_id| {
             BridgeRequest::ServerVersion { connection_id }
         })
         .await
@@ -2618,7 +2858,7 @@ impl Huginn {
         Parameters(mut a): Parameters<args::Connection>,
     ) -> Result<CallToolResult, ErrorData> {
         a.connection_id = self.canonical_connection(&a.connection_id)?;
-        self.read_tool(&a.connection_id, None, |connection_id| {
+        self.read_tool(&a.connection_id, None, None, |connection_id| {
             BridgeRequest::ListUsers { connection_id }
         })
         .await
@@ -2638,7 +2878,7 @@ impl Huginn {
             connection_id,
             user,
         } = a;
-        self.read_tool(&connection_id, None, |connection_id| {
+        self.read_tool(&connection_id, None, None, |connection_id| {
             BridgeRequest::ListPrivileges {
                 connection_id,
                 user,
@@ -2663,7 +2903,7 @@ impl Huginn {
         Parameters(mut a): Parameters<args::Connection>,
     ) -> Result<CallToolResult, ErrorData> {
         a.connection_id = self.canonical_connection(&a.connection_id)?;
-        self.read_tool(&a.connection_id, None, |connection_id| {
+        self.read_tool(&a.connection_id, None, None, |connection_id| {
             BridgeRequest::PulseHealth { connection_id }
         })
         .await
@@ -2688,7 +2928,7 @@ impl Huginn {
             metric,
             since_ms,
         } = a;
-        self.read_tool(&connection_id, None, |connection_id| {
+        self.read_tool(&connection_id, None, None, |connection_id| {
             BridgeRequest::PulseMetrics {
                 connection_id,
                 metric,
@@ -2716,10 +2956,14 @@ impl Huginn {
         let args::Tables {
             connection_id,
             schema,
+            database,
         } = a;
-        self.read_tool(&connection_id, schema.as_deref(), |connection_id| {
-            BridgeRequest::PulseTopQueries { connection_id }
-        })
+        self.read_tool(
+            &connection_id,
+            schema.as_deref(),
+            database.as_deref(),
+            |connection_id| BridgeRequest::PulseTopQueries { connection_id },
+        )
         .await
     }
 
@@ -2759,7 +3003,7 @@ impl Huginn {
             verbosity,
         } = a;
         let mode = explain_mode(verbosity.as_deref())?;
-        self.read_tool(&connection_id, database.as_deref(), |connection_id| {
+        self.read_tool(&connection_id, None, database.as_deref(), |connection_id| {
             BridgeRequest::PulseExplain {
                 connection_id,
                 sample,
@@ -2783,10 +3027,14 @@ impl Huginn {
         let args::Tables {
             connection_id,
             schema,
+            database,
         } = a;
-        self.read_tool(&connection_id, schema.as_deref(), |connection_id| {
-            BridgeRequest::PulseStorage { connection_id }
-        })
+        self.read_tool(
+            &connection_id,
+            schema.as_deref(),
+            database.as_deref(),
+            |connection_id| BridgeRequest::PulseStorage { connection_id },
+        )
         .await
     }
 
@@ -2803,7 +3051,7 @@ impl Huginn {
         Parameters(mut a): Parameters<args::Connection>,
     ) -> Result<CallToolResult, ErrorData> {
         a.connection_id = self.canonical_connection(&a.connection_id)?;
-        self.read_tool(&a.connection_id, None, |connection_id| {
+        self.read_tool(&a.connection_id, None, None, |connection_id| {
             BridgeRequest::PulseSessions { connection_id }
         })
         .await
@@ -2827,10 +3075,14 @@ impl Huginn {
         let args::Tables {
             connection_id,
             schema,
+            database,
         } = a;
-        self.read_tool(&connection_id, schema.as_deref(), |connection_id| {
-            BridgeRequest::PulseIndexUsage { connection_id }
-        })
+        self.read_tool(
+            &connection_id,
+            schema.as_deref(),
+            database.as_deref(),
+            |connection_id| BridgeRequest::PulseIndexUsage { connection_id },
+        )
         .await
     }
 
@@ -2857,7 +3109,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), a.database.as_deref())
             .await?;
         // See the comment in `run_query`: policy is checked against the real
         // profile id, not the resolved (possibly synthetic per-database) target.
@@ -2912,7 +3164,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), a.database.as_deref())
             .await?;
         // See the comment in `run_query`: policy is checked against the real
         // profile id, not the resolved (possibly synthetic per-database) target.
@@ -2960,7 +3212,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), a.database.as_deref())
             .await?;
         // See the comment in `run_query`: policy is checked against the real
         // profile id, not the resolved (possibly synthetic per-database) target.
@@ -3018,6 +3270,7 @@ impl Huginn {
             let args::SaveView {
                 connection_id,
                 schema,
+                database,
                 name,
                 query,
                 rename_from,
@@ -3026,8 +3279,11 @@ impl Huginn {
             } = a;
             let policy_id = connection_id.clone();
             return self
-                .read_tool(&connection_id, schema.as_deref(), |connection_id| {
-                    BridgeRequest::PreviewViewChange {
+                .read_tool(
+                    &connection_id,
+                    schema.as_deref(),
+                    database.as_deref(),
+                    |connection_id| BridgeRequest::PreviewViewChange {
                         connection_id,
                         policy_id,
                         schema: schema.clone(),
@@ -3035,15 +3291,15 @@ impl Huginn {
                         query,
                         rename_from,
                         view_on,
-                    }
-                })
+                    },
+                )
                 .await;
         }
         self.ensure_connected(&a.connection_id)
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), a.database.as_deref())
             .await?;
         // See the comment in `run_query`: policy is checked against the real
         // profile id, not the resolved (possibly synthetic per-database) target.
@@ -3097,7 +3353,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), a.database.as_deref())
             .await?;
         // Policy against the real profile id, never the resolved target — see
         // `save_view` above and `run_query`.
@@ -3144,7 +3400,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), None)
             .await?;
         // Policy against the real profile id, never the resolved target — see
         // `run_query`. `Ddl`, because `db.coll.createIndex(…)` is `Ddl`: a
@@ -3206,7 +3462,7 @@ impl Huginn {
             .await
             .map_err(to_err)?;
         let target = self
-            .resolve_mongo_target(&a.connection_id, a.schema.as_deref())
+            .resolve_target(&a.connection_id, a.schema.as_deref(), None)
             .await?;
         self.require_verbs(&a.connection_id, Verbs::DDL)?;
         let out = self
@@ -4667,6 +4923,146 @@ mod tests {
             .is_err());
     }
 
+    // --- which database a call addresses -------------------------------------
+    //
+    // A named database used to be honoured on MongoDB only. On every SQL
+    // driver it was dropped, and the call answered from the connection's own
+    // database as if it were the one asked for — on a server holding one
+    // application's database per customer, with the same tables in each, that
+    // is another customer's rows under this one's name. These pin the rule.
+
+    #[test]
+    fn a_sql_connection_honours_a_named_database_instead_of_dropping_it() {
+        use crate::state::Driver;
+        for driver in [Driver::MsSql, Driver::Mysql, Driver::Postgres] {
+            assert_eq!(
+                target_of(driver, "app_a", None, Some("app_b")),
+                Ok(Target::SqlDatabase("app_b")),
+                "{driver:?}"
+            );
+            // No database bound at all: every named one is a view.
+            assert_eq!(
+                target_of(driver, "", None, Some("app_b")),
+                Ok(Target::SqlDatabase("app_b")),
+                "{driver:?}"
+            );
+            // The one it is bound to needs no second pool.
+            assert_eq!(
+                target_of(driver, "app_a", None, Some("app_a")),
+                Ok(Target::Connection),
+                "{driver:?}"
+            );
+            assert_eq!(
+                target_of(driver, "app_a", None, None),
+                Ok(Target::Connection)
+            );
+            assert_eq!(
+                target_of(driver, "app_a", None, Some("  ")),
+                Ok(Target::Connection)
+            );
+            // On SQL `schema` is a namespace inside the database, never one.
+            assert_eq!(
+                target_of(driver, "app_a", Some("dbo"), None),
+                Ok(Target::Connection)
+            );
+        }
+    }
+
+    #[test]
+    fn mongo_takes_the_database_from_either_argument_but_not_two_different_ones() {
+        use crate::state::Driver;
+        assert_eq!(
+            target_of(Driver::Mongo, "", Some("shop"), None),
+            Ok(Target::MongoDatabase("shop"))
+        );
+        assert_eq!(
+            target_of(Driver::Mongo, "", None, Some("shop")),
+            Ok(Target::MongoDatabase("shop"))
+        );
+        assert_eq!(
+            target_of(Driver::Mongo, "", Some("shop"), Some("shop")),
+            Ok(Target::MongoDatabase("shop"))
+        );
+        assert!(target_of(Driver::Mongo, "", Some("shop"), Some("crm")).is_err());
+        assert_eq!(
+            target_of(Driver::Mongo, "", None, None),
+            Ok(Target::Connection)
+        );
+    }
+
+    #[test]
+    fn sqlite_refuses_a_named_database_rather_than_answering_from_its_file() {
+        use crate::state::Driver;
+        assert!(target_of(Driver::Sqlite, "/tmp/a.db", None, Some("other")).is_err());
+        assert_eq!(
+            target_of(Driver::Sqlite, "/tmp/a.db", Some("main"), None),
+            Ok(Target::Connection)
+        );
+    }
+
+    /// With the desktop app serving the connector, this process holds no pool,
+    /// and a SQL view is opened by the app when the request reaches it — so the
+    /// sidecar only names it, and opens nothing of its own.
+    #[tokio::test]
+    async fn a_named_sql_database_resolves_to_its_view_without_a_local_pool() {
+        let huginn = huginn_with_policy("srv", McpWritePolicy::ReadOnly, false);
+        {
+            let mut profiles = huginn.state.profiles.write();
+            let p = profiles.iter_mut().find(|p| p.id == "srv").unwrap();
+            p.driver = crate::state::Driver::MsSql;
+            p.database = "app_a".into();
+        }
+        let target = huginn
+            .resolve_target("srv", Some("dbo"), Some("app_b"))
+            .await
+            .unwrap();
+        assert_eq!(target, "srv::db::app_b");
+        assert!(!huginn.state.connections.read().contains("srv::db::app_b"));
+        assert_eq!(
+            huginn
+                .resolve_target("srv", Some("dbo"), Some("app_a"))
+                .await
+                .unwrap(),
+            "srv"
+        );
+    }
+
+    /// The other half of the same failure: a client guessed a `database`
+    /// argument a tool did not have, serde dropped it, and the tool answered
+    /// without it. Every argument shape now names the field it does not know.
+    #[test]
+    fn an_argument_a_tool_does_not_take_is_refused_not_dropped() {
+        use serde_json::json;
+        let err = serde_json::from_value::<args::Browse>(json!({
+            "connection_id": "srv",
+            "table": "customers",
+            "databse": "app_b",
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("unknown field `databse`"), "{err}");
+        assert!(serde_json::from_value::<args::Script>(json!({
+            "connection_id": "srv",
+            "sql": "SELECT 1",
+            "database": "app_b",
+        }))
+        .is_err());
+        // And the tools that do take it still parse it.
+        let browse = serde_json::from_value::<args::Browse>(json!({
+            "connection_id": "srv",
+            "table": "customers",
+            "database": "app_b",
+        }))
+        .unwrap();
+        assert_eq!(browse.database.as_deref(), Some("app_b"));
+        let tables = serde_json::from_value::<args::Tables>(json!({
+            "connection_id": "srv",
+            "database": "app_b",
+        }))
+        .unwrap();
+        assert_eq!(tables.database.as_deref(), Some("app_b"));
+    }
+
     async fn mongo_client() -> mongodb::Client {
         // Parsing + `with_options` only validate and spawn the driver's
         // background monitor tasks — no reachable server is required.
@@ -4678,7 +5074,7 @@ mod tests {
 
     /// Regression test for the bug reported against a real `data`-policy Mongo
     /// connection: `write_policy` must be checked against the *profile* id
-    /// (`a.connection_id`), never against `resolve_mongo_target`'s resolved
+    /// (`a.connection_id`), never against `resolve_target`'s resolved
     /// pool id. For a multi-database Mongo connection (empty top-level
     /// `database`, `list_connections`' `database: ""`), a table/query call
     /// naming a `schema`/`database` resolves to the synthetic per-database id
@@ -4690,6 +5086,13 @@ mod tests {
     #[tokio::test]
     async fn write_policy_is_checked_against_the_real_connection_not_the_mongo_db_binding() {
         let huginn = huginn_with_policy("mongo-conn", McpWritePolicy::Data, false);
+        huginn
+            .state
+            .profiles
+            .write()
+            .iter_mut()
+            .filter(|p| p.id == "mongo-conn")
+            .for_each(|p| p.driver = crate::state::Driver::Mongo);
         let client = mongo_client().await;
         huginn.state.connections.write().insert(
             "mongo-conn".to_string(),
@@ -4701,7 +5104,7 @@ mod tests {
         );
 
         let target = huginn
-            .resolve_mongo_target("mongo-conn", Some("iMesPyme"))
+            .resolve_target("mongo-conn", Some("iMesPyme"), None)
             .await
             .unwrap();
         assert_eq!(target, "mongo-conn::db::iMesPyme");

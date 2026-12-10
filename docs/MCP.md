@@ -794,6 +794,33 @@ handling for either way this connector runs:
 Either way, an empty reply means Pulse's sampler has never run for that
 connection — turn it on in Settings, wait for a tick or two, and ask again.
 
+## SQL: reaching another database on the same server
+
+A SQL Server, MySQL or Postgres connection is bound to one database (its
+`database` in `list_connections`), or to none. To work in another database on
+the same server, pass `database` to `list_tables`, `describe_table`,
+`list_indexes`, `browse_table`, `run_query`, `run_queries`, `run_write`,
+`run_writes`, `insert_row`, `update_cell`, `delete_rows`, `save_view`,
+`drop_view` or `pulse_explain`. The connector opens a session in that database
+the same way the schema explorer does when you expand it, and keeps it for the
+next call. `schema` stays what it is on SQL: a namespace inside the database
+(`dbo`, `public`), never the database itself.
+
+- With HuginnDB open, the app opens that session and counts it against the
+  server's connection budget like any database you expand in the explorer.
+- Without the app, the connector opens it itself, and needs room for it in
+  its own budget: with the default `--max-connections 2` the connection's own
+  pool already takes it all, and the call is refused saying so. Open the app,
+  raise `--max-connections`, or name the database in the statement
+  (`SELECT … FROM other_db.dbo.customers`).
+- A database the organization's policy hides from the AI is refused before
+  any session is opened.
+- SQLite refuses `database`: a file is one database.
+
+Up to 1.40, a `database` given to a SQL connection was ignored without a word,
+and the call answered from the connection's own database. Every tool now also
+refuses an argument it does not take, naming it, instead of dropping it.
+
 ## MongoDB: targeting a database on a multi-database connection
 
 A MongoDB connection with no default database (`list_connections`'
