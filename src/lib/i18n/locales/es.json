@@ -2155,6 +2155,7 @@
       "freeSql": "Consultas libres",
       "freeSqlOn": "permitidas",
       "freeSqlOff": "desactivadas: la regla se limita a algunas bases de datos o relaciones, y el texto de una consulta no se puede comprobar contra eso",
+      "freeSqlReads": "solo lecturas, sobre las colecciones de esta regla: en MongoDB cada lectura se comprueba contra las colecciones que toca",
       "humanGuardrail": "Para las personas, la app aplica la política como guardarraíl: quien tiene la contraseña de una base de datos puede seguir usando otro cliente. Lo que lo cierra es un usuario de base de datos por persona, con los permisos que correspondan.",
       "connectionCounts": "{{total}} conexiones · {{managed}} con reglas · {{unmatched}} sin regla",
       "searchPlaceholder": "Filtrar conexiones",
@@ -2184,6 +2185,7 @@
       },
       "freeSqlShortOn": "sí",
       "freeSqlShortOff": "no",
+      "freeSqlShortReads": "lecturas",
       "summaryTitle": "Estado",
       "columns": {
         "insert": "Columnas de insert",
@@ -4185,6 +4187,7 @@
     "what": {
       "read": "leer esto",
       "freeSql": "consultas libres aquí",
+      "freeRead": "consultas aquí",
       "insert": "añadir filas aquí",
       "update": "editar filas aquí",
       "delete": "borrar filas aquí",

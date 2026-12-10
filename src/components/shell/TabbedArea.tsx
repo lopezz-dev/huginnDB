@@ -253,7 +253,7 @@ const INNER_COMPONENTS = {
 function NewTabAction(_props: IDockviewHeaderActionsProps) {
   const { t } = useTranslation();
   const connectionId = useUi((s) => s.selectedConnectionId);
-  const lock = usePolicyLock(connectionId, "freeSql");
+  const lock = usePolicyLock(connectionId, "freeRead");
   const button = (
     <Button
       variant="ghost"

@@ -42,6 +42,8 @@ mod mssql_live_tests;
 #[cfg(test)]
 mod pg_live_tests;
 #[cfg(test)]
+mod policy_mongo_live_tests;
+#[cfg(test)]
 mod read_cancel_live_tests;
 
 use crate::log_bus::TauriSink;

@@ -109,7 +109,7 @@ describe("databaseMenu", () => {
     expect(find(spec, "newTable").locked).toBeNull();
     // A view's body is free SQL: refused under freeSql even when DDL is allowed.
     expect(find(spec, "newView").locked).toBe("no freeSql");
-    expect(find(spec, "newQuery").locked).toBe("no freeSql");
+    expect(find(spec, "newQuery").locked).toBe("no freeRead");
     expect(find(spec, "exportDatabase").locked).toBe("no export");
     const ddl = databaseMenu(dbCtx({ lock: (n) => `no ${n}` }));
     expect(find(ddl, "dropDatabase").locked).toBe("no ddl");

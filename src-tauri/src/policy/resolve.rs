@@ -25,6 +25,14 @@ pub enum Need {
     /// Free text (SQL or mongosh) needing these verbs. Refused under a scoped
     /// rule whatever the verbs (D3).
     FreeSql(Verbs),
+    /// A free-text MongoDB read whose collections are known — the command
+    /// parsed, and [`crate::db::mongo::reach`] named every collection it
+    /// reads, its own first (ADR #145). On a MongoDB profile it needs
+    /// `select` on each, so it works under a rule that limits relations; on
+    /// any other driver it is judged as `FreeSql(SELECT)`, because only the
+    /// Mongo executor runs the structure those names came from. Built only by
+    /// [`statement_needs`].
+    MongoRead { collections: Vec<String> },
     /// Pulse, sessions, users and privileges.
     Monitor,
     /// Writing the rows a free-form query returned out of the app, to a file.
@@ -54,6 +62,26 @@ pub enum Need {
         verb: Verbs,
         columns: Vec<String>,
     },
+}
+
+/// What one statement of free text needs — the one mapping the AI's
+/// `run_query` ([`super::enforce`]) and a person's query editor
+/// (`commands::guard`) share, so the two cannot judge the same text
+/// differently.
+///
+/// A mongosh read the parser understands, and whose collections
+/// [`crate::db::mongo::reach`] can name, is a [`Need::MongoRead`] (ADR #145).
+/// Everything else — SQL, a write, a read it cannot vouch for, text that does
+/// not parse — is [`Need::FreeSql`] with the verbs `verbs_of` finds, which a
+/// scoped rule refuses (D3).
+pub fn statement_needs(text: &str) -> Need {
+    use crate::db::mongo::{reach, shell};
+    if shell::looks_like_mongo(text) {
+        if let Some(collections) = shell::parse(text).ok().and_then(|c| reach::of_command(&c)) {
+            return Need::MongoRead { collections };
+        }
+    }
+    Need::FreeSql(crate::db::classify::verbs_of(text))
 }
 
 /// Why a request was refused — worded for the person who reads it in the
@@ -315,6 +343,21 @@ impl<'a> Ctx<'a> {
                     )))
                 }
             }
+            Need::MongoRead { collections } => {
+                if !self.is_mongo() || collections.is_empty() {
+                    return self.decide(&Need::FreeSql(Verbs::SELECT));
+                }
+                // Each collection as a browse of it would be judged: an
+                // unscoped rule covers every one, a scoped rule the ones it
+                // names. The first refusal names the collection.
+                collections.iter().try_for_each(|name| {
+                    self.decide(&Need::Relation {
+                        schema: None,
+                        name: name.clone(),
+                        verbs: Verbs::SELECT,
+                    })
+                })
+            }
             Need::FreeSql(verbs) => {
                 let unscoped_grant =
                     |r: &Rule| !r.is_scoped() && self.grant(r).verbs.contains(*verbs);
@@ -495,6 +538,32 @@ impl<'a> Ctx<'a> {
                 .iter()
                 .any(|r| !r.is_scoped() && self.grant(r).verbs.contains(Verbs::SELECT)),
         }
+    }
+
+    /// Whether a free-text *read* is withheld: [`Self::free_sql_blocked`],
+    /// except that on MongoDB a read whose collections are known is judged
+    /// collection by collection ([`Need::MongoRead`], ADR #145) — so any rule
+    /// that grants reading here leaves free reads open, each one still checked
+    /// against the collections it names. What decides whether the AI panel
+    /// offers `run_query` and whether a person may open the query editor.
+    pub fn free_read_blocked(&self) -> bool {
+        if !self.free_sql_blocked() {
+            return false;
+        }
+        if !self.is_mongo() {
+            return true;
+        }
+        match self.rules_for_database(self.database) {
+            None => false,
+            Some(rules) => !rules
+                .iter()
+                .any(|r| self.grant(r).verbs.contains(Verbs::SELECT)),
+        }
+    }
+
+    fn is_mongo(&self) -> bool {
+        self.profile
+            .is_some_and(|p| matches!(p.driver, Driver::Mongo))
     }
 
     /// The rules of this user's role that match the profile's endpoint — for
@@ -1268,5 +1337,125 @@ mod tests {
         // Someone the policy does not list gets the default role, which pins
         // nothing.
         assert_eq!(pinned_db_user(&doc, "bob", &erp), None);
+    }
+
+    /// ITB's `nexus` role as it was first deployed: one rule over a MongoDB
+    /// database, limited to a list of collections, with no free text (ADR
+    /// #145).
+    const NEXUS: &str = r#"{"version":1,"defaultRole":"r","roles":{"r":{"rules":[{
+        "endpoint":{"driver":"mongodb","host":"erp.local","port":3306},
+        "databases":["nexus"],
+        "relations":{"allow":["workOrder","workOrderTask"]},
+        "human":["select","insert","update","delete"],
+        "ai":["select"]}]}}}"#;
+
+    fn mongo() -> ConnectionProfile {
+        ConnectionProfile {
+            driver: Driver::Mongo,
+            ..erp()
+        }
+    }
+
+    #[test]
+    fn a_mongo_read_on_visible_collections_passes_a_scoped_rule() {
+        let doc = doc(NEXUS);
+        let mongo = mongo();
+        let ai = ctx(&doc, "anyone", &mongo, Some("nexus"));
+        let need = statement_needs(
+            r#"db.workOrderTask.countDocuments({ no: "SCARA", status: "Open", deleted: false, quantity: { $gt: 0 } })"#,
+        );
+        assert_eq!(
+            need,
+            Need::MongoRead {
+                collections: vec!["workOrderTask".into()]
+            }
+        );
+        assert!(ai.decide(&need).is_ok());
+        // A join between two visible collections too.
+        let join = statement_needs(
+            r#"db.workOrderTask.aggregate([{ $lookup: { from: "workOrder", localField: "a", foreignField: "b", as: "o" } }])"#,
+        );
+        assert!(ai.decide(&join).is_ok());
+        assert!(!ai.free_read_blocked());
+        // Free text of any other kind is still D3's.
+        assert!(ai.free_sql_blocked());
+    }
+
+    #[test]
+    fn a_mongo_read_reaching_a_hidden_collection_is_refused_by_name() {
+        let doc = doc(NEXUS);
+        let mongo = mongo();
+        let ai = ctx(&doc, "anyone", &mongo, Some("nexus"));
+        let err = ai
+            .decide(&statement_needs(r#"db.payroll.find({})"#))
+            .unwrap_err();
+        assert!(err.contains("payroll"), "{err}");
+        let err = ai
+            .decide(&statement_needs(
+                r#"db.workOrder.aggregate([{ $unionWith: "payroll" }])"#,
+            ))
+            .unwrap_err();
+        assert!(err.contains("payroll"), "{err}");
+        // A database the rule does not name: nothing there is visible.
+        let other = ctx(&doc, "anyone", &mongo, Some("admin"));
+        assert!(other
+            .decide(&statement_needs("db.workOrder.find({})"))
+            .is_err());
+        assert!(other.free_read_blocked());
+    }
+
+    #[test]
+    fn what_a_mongo_read_cannot_vouch_for_stays_free_sql() {
+        let doc = doc(NEXUS);
+        let mongo = mongo();
+        let ai = ctx(&doc, "anyone", &mongo, Some("nexus"));
+        for text in [
+            r#"db.workOrder.aggregate([{ $listCatalog: {} }])"#,
+            r#"db.workOrder.aggregate([{ $lookup: { from: { db: "x", coll: "y" }, as: "z", pipeline: [] } }])"#,
+            // A write is not a read whatever the collection.
+            r#"db.workOrder.updateOne({ a: 1 }, { $set: { b: 2 } })"#,
+            "db.workOrder.find({ a: ",
+        ] {
+            let need = statement_needs(text);
+            assert!(matches!(need, Need::FreeSql(_)), "{text}: {need:?}");
+            let err = ai.decide(&need).unwrap_err();
+            assert!(err.contains("free-form"), "{text}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_mongo_read_is_free_sql_on_any_other_driver() {
+        // Only the Mongo executor runs the structure the names came from, so
+        // mongosh-shaped text sent to a SQL connection is judged as free SQL.
+        let doc = doc(&NEXUS.replace("mongodb", "mysql"));
+        let erp = erp();
+        let ai = ctx(&doc, "anyone", &erp, Some("nexus"));
+        let err = ai
+            .decide(&statement_needs("db.workOrder.find({})"))
+            .unwrap_err();
+        assert!(err.contains("free-form"), "{err}");
+        assert!(ai.free_read_blocked());
+    }
+
+    #[test]
+    fn an_unscoped_rule_still_reads_everything_freely_on_mongo() {
+        let doc = doc(r#"{"version":1,"defaultRole":"r","roles":{"r":{"rules":[
+            {"endpoint":"*","human":["select"],"ai":["select"]}]}}}"#);
+        let mongo = mongo();
+        let ai = ctx(&doc, "anyone", &mongo, Some("nexus"));
+        assert!(ai.decide(&statement_needs("db.anything.find({})")).is_ok());
+        assert!(!ai.free_sql_blocked());
+        assert!(!ai.free_read_blocked());
+    }
+
+    #[test]
+    fn a_rule_without_select_leaves_free_reads_closed_on_mongo() {
+        let doc = doc(&NEXUS.replace(r#""ai":["select"]"#, r#""ai":[]"#));
+        let mongo = mongo();
+        let ai = ctx(&doc, "anyone", &mongo, Some("nexus"));
+        assert!(ai.free_read_blocked());
+        assert!(ai
+            .decide(&statement_needs("db.workOrder.find({})"))
+            .is_err());
     }
 }

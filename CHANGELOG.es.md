@@ -8,6 +8,31 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ## [Sin publicar]
 
+### Cambiado
+
+- **Política gestionada: las lecturas libres de MongoDB funcionan en una regla
+  que limita colecciones.** Una regla que nombraba algunas bases de datos o
+  colecciones quitaba del todo las consultas libres: la IA solo podía recorrer
+  una colección de 200 en 200 documentos y una persona no podía ni abrir el
+  editor de consultas. En MongoDB, ahora cada lectura se comprueba contra todas
+  las colecciones que lee (el `run_query` de la IA, el editor de consultas y el
+  editor de agregaciones por igual). `find`, `countDocuments`, `distinct` y un
+  `aggregate` que no escribe se ejecutan si el rol puede leer cada colección
+  que nombran, incluidas las de `$lookup`, `$graphLookup` y `$unionWith`,
+  también dentro de pipelines anidados y de `$facet`. Si llega a una colección
+  oculta, se rechaza indicando cuál. Ver el ADR #145 y `docs/POLICY.es.md`.
+  - Las escrituras, un `$lookup` a otra base de datos y las etapas que informan
+    de todo el servidor (`$currentOp`, `$listCatalog`, `$queryStats`…) siguen
+    necesitando una regla sin límites, igual que el SQL en el resto de drivers.
+  - Ya no hace falta una segunda regla sin límites para dar a un rol lecturas
+    libres en MongoDB, y conviene quitarla: abre a la lectura todas las
+    colecciones del servidor, diga lo que diga la primera regla.
+  - Ajustes → Política muestra las consultas libres de esa regla como **solo
+    lecturas, sobre las colecciones de esta regla**.
+  - El editor de agregaciones trataba como consulta libre cualquier pipeline
+    que mencionara `$lookup`; ahora lee las etapas interpretadas, así que un
+    cruce entre dos colecciones visibles también funciona ahí.
+
 ## [1.40.1] — 2026-12-01
 
 ### Añadido

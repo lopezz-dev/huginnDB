@@ -20,8 +20,10 @@ it. That holds whether the app is running or the connector is running alone.
 command the app runs against a database checks the person's `human`
 permissions first: the explorer only lists what their role may see, a write
 they may not make is refused, and free-form queries — the query editor, the
-query panel's hand-written expression, a view's body, a MongoDB pipeline that
-joins other collections — are refused under a rule that limits relations. It is
+query panel's hand-written expression, a view's body — are refused under a rule
+that limits relations, except MongoDB reads, which are checked against every
+collection they read (see
+[Free-form queries under a limited rule](#free-form-queries-under-a-limited-rule)). It is
 a guardrail and not a wall, and it is worth being plain about why: a person who
 holds a database password can open another client and ignore HuginnDB
 entirely. The way to make people's restrictions impossible to bypass is for
@@ -218,6 +220,37 @@ row-level writes the rule allows). No tool can reliably tell from a query's text
 every table it touches: views, functions, dynamic SQL and system catalogs such
 as `INFORMATION_SCHEMA` or `master` would all be ways around the restriction.
 A rule over a whole server keeps free-form queries, bounded by its permissions.
+
+**MongoDB reads are the exception.** A mongosh command is not opaque text: once
+HuginnDB has parsed it, it says which collection it reads, and every other one
+a `$lookup`, `$graphLookup` or `$unionWith` pulls in, nested pipelines and
+`$facet` branches included. So under a limited rule a free-form MongoDB **read**
+— `find`, `countDocuments`, `distinct`, an `aggregate` that does not write — is
+allowed when the role may read every collection it names, and refused, naming
+the collection, when it may not. This applies to the AI's `run_query`, to the
+query editor and to the aggregation editor alike. For example, with this rule:
+
+```json
+{
+  "endpoint": { "driver": "mongodb", "host": "10.0.0.5", "port": 27017 },
+  "databases": ["nexus"],
+  "relations": { "allow": ["workOrder", "workOrderTask"] },
+  "human": ["select", "insert", "update"],
+  "ai": ["select"]
+}
+```
+
+`db.workOrderTask.countDocuments({ status: "Open" })` and a `$lookup` from
+`workOrderTask` into `workOrder` both run; `db.payroll.find({})` and a
+`$unionWith: "payroll"` are refused. Free-form MongoDB *writes* still follow the
+rule above, and so does anything HuginnDB cannot vouch for: a `$lookup` into
+another database, or a stage that reports on the whole server (`$currentOp`,
+`$listCatalog`, `$queryStats` and the like). The `mongosh` terminal, below, is
+not covered: what is typed there cannot be checked at all.
+
+You do **not** need a second rule without limits to give a role free-form
+reads on MongoDB: such a rule opens every collection on the server to reading,
+whatever the first rule lists.
 
 **Column limits close free-form writes, not reads.** Under a rule that limits
 `columns.update`, a free-form `UPDATE` is refused for the same reason — a

@@ -42,6 +42,7 @@ const sales: ConnectionAccess = {
   managed: true,
   visible: true,
   freeSql: false,
+  freeRead: false,
   verbs: ["select", "insert"],
   export: false,
   monitor: false,
@@ -70,15 +71,23 @@ describe("PolicyGate", () => {
     expect(screen.getByText("editor")).toBeTruthy();
   });
 
-  it("replaces a query tab when free SQL is off, restored or not", () => {
+  it("mounts a query tab where free reads are open but free SQL is not", () => {
+    // MongoDB under a scoped rule (ADR #145).
+    usePolicyAccess.setState({
+      state: "active",
+      connections: { erp: { ...sales, freeRead: true } },
+    });
+    render(<RestoredQueryTab />);
+    expect(screen.getByText("editor")).toBeTruthy();
+  });
+
+  it("replaces a query tab when free reads are off, restored or not", () => {
     usePolicyAccess.setState({ state: "active", connections: { erp: sales } });
     render(<RestoredQueryTab />);
     expect(screen.queryByText("editor")).toBeNull();
     expect(screen.getByText("Locked by your organization's policy")).toBeTruthy();
     expect(
-      screen.getByText(
-        "Your organization's policy doesn't allow free-form queries here",
-      ),
+      screen.getByText("Your organization's policy doesn't allow queries here"),
     ).toBeTruthy();
   });
 

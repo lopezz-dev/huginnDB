@@ -25,7 +25,13 @@ export type PolicyNeed =
   /** Opening the connection at all: the role reaches it. */
   | "connect"
   | "read"
+  /** Free text of any kind: a SQL file import, a view's body, mongosh. */
   | "freeSql"
+  /**
+   * A free-text read: the query editor. On MongoDB each read is judged by the
+   * collections it names (ADR #145), so it can be open where `freeSql` is not.
+   */
+  | "freeRead"
   | "insert"
   | "update"
   | "delete"
@@ -66,14 +72,14 @@ export function lockFor(
   if (!conn.managed || need === "connect") return null;
 
   const verb = VERB_OF[need];
+  const onConnection: Partial<Record<PolicyNeed, boolean>> = {
+    freeSql: conn.freeSql,
+    freeRead: conn.freeRead,
+    monitor: conn.monitor,
+    export: conn.export,
+  };
   const allowedOnConnection =
-    need === "freeSql"
-      ? conn.freeSql
-      : need === "monitor"
-        ? conn.monitor
-        : need === "export"
-          ? conn.export
-          : verb !== undefined && conn.verbs.includes(verb);
+    onConnection[need] ?? (verb !== undefined && conn.verbs.includes(verb));
   if (!allowedOnConnection) return { kind: "need", need };
 
   if (rel) {
@@ -260,9 +266,11 @@ export function tabNeed(tab: {
   const relationOf = (name: string | undefined) =>
     name ? { schema: tab.schema, name } : null;
   switch (tab.kind) {
-    // The editor is nothing but free SQL (or a free `db.…` command).
+    // The editor is nothing but free text (SQL, or a `db.…` command). It
+    // opens where a free read is possible; what each statement does is the
+    // backend's to judge (ADR #145).
     case "query":
-      return { need: "freeSql", relation: null };
+      return { need: "freeRead", relation: null };
     case "security":
       return { need: "monitor", relation: null };
     // Creating a table or view has no relation yet to read; what it needs is

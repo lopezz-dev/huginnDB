@@ -71,8 +71,10 @@ fn needs_of(request: &BridgeRequest) -> Vec<Need> {
         ],
         DeleteRows { schema, table, .. } => vec![rel(schema, table, Verbs::DELETE)],
         // Free text: its verbs are whatever the classifier finds in it, and a
-        // scoped rule refuses it whatever they are (D3).
-        RunStatement { sql, .. } => vec![Need::FreeSql(crate::db::classify::verbs_of(sql))],
+        // scoped rule refuses it whatever they are (D3) — except a mongosh
+        // read whose collections are known, judged collection by collection
+        // (ADR #145). `statement_needs` is the one place that decides which.
+        RunStatement { sql, .. } => vec![super::resolve::statement_needs(sql)],
         // Several free-text writes: whatever any of them does.
         RunWriteBatch { writes, .. } => vec![Need::FreeSql(
             crate::commands::write_batch::verbs_of_writes(writes),
@@ -418,20 +420,25 @@ pub fn filter_tables(
     filter_tables_for(state, connection_id, tables, Subject::Ai)
 }
 
-/// Whether free SQL is withheld from `subject` on this connection.
-pub fn free_sql_blocked_for(state: &AppState, connection_id: &str, subject: Subject) -> bool {
-    with_ctx(state, connection_id, subject, false, true, |ctx| {
-        ctx.free_sql_blocked()
+/// Whether a free-text read is withheld from the AI on this connection, so
+/// the AI panel can leave `run_query` out of its catalogue instead of offering
+/// a tool that always refuses (gotcha #74: absence beats present-but-refused).
+/// Over MCP the tool list cannot vary per connection (ADRs #58, #59), so there
+/// the call is refused instead. On MongoDB a scoped rule that grants reading
+/// leaves it open, each read judged by the collections it names (ADR #145).
+pub fn free_read_blocked(state: &AppState, connection_id: &str) -> bool {
+    with_ctx(state, connection_id, Subject::Ai, false, true, |ctx| {
+        ctx.free_read_blocked()
     })
 }
 
-/// Whether free SQL is withheld from the AI on this connection, so the AI
-/// panel can leave `run_query` out of its catalogue instead of offering a tool
-/// that always refuses (gotcha #74: absence beats present-but-refused). Over
-/// MCP the tool list cannot vary per connection (ADRs #58, #59), so there
-/// the call is refused instead.
+/// Whether free text of any kind is withheld from the AI on this connection:
+/// what the panel's `pulse_explain` needs, since the statement it plans is
+/// text the model supplies and no [`Need::MongoRead`] stands in for it.
 pub fn free_sql_blocked(state: &AppState, connection_id: &str) -> bool {
-    free_sql_blocked_for(state, connection_id, Subject::Ai)
+    with_ctx(state, connection_id, Subject::Ai, false, true, |ctx| {
+        ctx.free_sql_blocked()
+    })
 }
 
 /// Whether the AI may reach this connection at all — what the MCP
@@ -493,7 +500,12 @@ pub struct ConnectionAccess {
     pub managed: bool,
     /// Whether the person may use it (and, for a view id, its database).
     pub visible: bool,
+    /// Free text of any kind: the SQL file import, a view's body, mongosh.
     pub free_sql: bool,
+    /// A free-text read: what the query editor needs to open. Wider than
+    /// `free_sql` on MongoDB only, where each read is judged by the
+    /// collections it names (ADR #145).
+    pub free_read: bool,
     /// An upper bound for the connection: a single relation may allow less,
     /// which [`relation_access`] answers.
     pub verbs: Vec<&'static str>,
@@ -552,6 +564,7 @@ pub fn access(state: &AppState, connection_ids: &[String]) -> PolicyAccess {
                         managed: true,
                         visible: false,
                         free_sql: false,
+                        free_read: false,
                         verbs: Vec::new(),
                         export: false,
                         monitor: false,
@@ -573,6 +586,7 @@ pub fn access(state: &AppState, connection_ids: &[String]) -> PolicyAccess {
                     managed: false,
                     visible: true,
                     free_sql: true,
+                    free_read: true,
                     verbs: verb_names(full.verbs),
                     export: true,
                     monitor: true,
@@ -623,6 +637,7 @@ pub(super) fn connection_access(
         managed: !ctx.is_unmanaged(),
         visible: refusal.is_none(),
         free_sql: refusal.is_none() && !ctx.free_sql_blocked(),
+        free_read: refusal.is_none() && !ctx.free_read_blocked(),
         verbs: verb_names(grant.verbs),
         export: grant.export,
         // Server-wide, so not the per-database grant.
@@ -738,6 +753,10 @@ pub struct RulePolicy {
     pub ai: Vec<&'static str>,
     /// Whether free SQL is available to the AI under this rule.
     pub free_sql: bool,
+    /// Whether free-text *reads* are: as `free_sql`, plus a scoped rule that
+    /// grants reading on MongoDB, where each read is judged by the
+    /// collections it names (ADR #145).
+    pub free_read: bool,
     /// The rule's own column limits, as written.
     pub columns: ColumnScope,
 }
@@ -808,6 +827,9 @@ pub fn status(state: &AppState) -> PolicyStatus {
                         // that grants reading. It said "any grant" before, so an
                         // insert-only rule was shown with free SQL it did not have.
                         free_sql: !r.is_scoped() && ai.verbs.contains(Verbs::SELECT),
+                        // What `Ctx::free_read_blocked` decides.
+                        free_read: ai.verbs.contains(Verbs::SELECT)
+                            && (!r.is_scoped() || p.driver == crate::state::Driver::Mongo),
                         columns: ColumnScope {
                             insert: r.columns.insert.clone(),
                             update: r.columns.update.clone(),
@@ -926,7 +948,7 @@ mod tests {
     fn unmanaged_state_enforces_nothing() {
         let state = AppState::new();
         assert!(enforce(&state, &fetch("anything")).is_ok());
-        assert!(!free_sql_blocked(&state, "x"));
+        assert!(!free_read_blocked(&state, "x"));
     }
 
     #[test]
@@ -938,7 +960,7 @@ mod tests {
         };
         let err = enforce(&state, &fetch("invoices")).unwrap_err().to_string();
         assert!(err.contains("could not be applied"), "{err}");
-        assert!(free_sql_blocked(&state, "x"));
+        assert!(free_read_blocked(&state, "x"));
         assert!(!reachable_by_ai(&state, &testkit::profile("x")));
 
         *state.policy.write() = PolicyState::Pending {
@@ -964,7 +986,7 @@ mod tests {
         };
         let err = enforce(&state, &run).unwrap_err().to_string();
         assert!(err.contains("free-form queries are disabled"), "{err}");
-        assert!(free_sql_blocked(&state, "policy-test-erp"));
+        assert!(free_read_blocked(&state, "policy-test-erp"));
         let users = BridgeRequest::ListUsers {
             connection_id: "policy-test-erp".into(),
         };
@@ -1076,7 +1098,8 @@ mod tests {
         // The first version returned the unmanaged answer here, which would
         // have listed every table on a machine whose policy share was down.
         assert!(filter_tables_for(&state, "any", vec![table], Subject::Human).is_empty());
-        assert!(free_sql_blocked_for(&state, "any", Subject::Human));
+        assert!(with_ctx(&state, "any", Subject::Human, false, true, |c| c
+            .free_read_blocked()));
         let err = require(&state, "any", &Need::Endpoint, Subject::Human)
             .unwrap_err()
             .to_string();

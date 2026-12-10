@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Managed policy: free MongoDB reads work under a rule that limits
+  collections.** A rule that named some databases or collections took
+  free-form queries away entirely, so an AI could only page through a
+  collection 200 documents at a time and a person could not open the query
+  editor at all. On MongoDB a read is now checked against every collection it
+  reads instead (the AI's `run_query`, the query editor and the aggregation
+  editor alike). `find`, `countDocuments`, `distinct` and an `aggregate` that
+  does not write run when the role may read each collection they name,
+  `$lookup`, `$graphLookup` and `$unionWith` included, even inside nested
+  pipelines and `$facet`. One that reaches a hidden collection is refused,
+  naming it. See ADR #145 and `docs/POLICY.md`.
+  - Writes, a `$lookup` into another database and stages that report on the
+    whole server (`$currentOp`, `$listCatalog`, `$queryStats`, …) still need a
+    rule without limits, as does SQL on every other driver.
+  - A second rule without limits is no longer needed to give a role free
+    MongoDB reads, and is worth removing: it opens every collection on the
+    server to reading, whatever the first rule lists.
+  - Settings → Policy shows such a rule's free-form queries as **reads, on the
+    collections this rule names**.
+  - The aggregation editor used to treat any pipeline that mentioned `$lookup`
+    as a free query; it now reads the parsed stages, so a join between two
+    visible collections works there too.
+
 ## [1.40.1] — 2026-12-01
 
 ### Added

@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionAccess, RelationAccess } from "@/types";
-import { columnLimitFor, lockFor } from "./access";
+import { columnLimitFor, lockFor, tabNeed } from "./access";
 
 const sales: ConnectionAccess = {
   id: "erp",
   managed: true,
   visible: true,
   freeSql: false,
+  freeRead: false,
   verbs: ["select", "insert"],
   export: false,
   monitor: false,
@@ -62,6 +63,16 @@ describe("lockFor", () => {
     expect(lockFor("active", null, sales, undefined, "freeSql")?.kind).toBe("need");
     expect(lockFor("active", null, sales, undefined, "monitor")?.kind).toBe("need");
     expect(lockFor("active", null, sales, undefined, "export")?.kind).toBe("need");
+  });
+
+  it("opens the query editor on a free read even where free SQL is closed", () => {
+    // A MongoDB connection under a scoped rule (ADR #145): reads are judged
+    // per collection, everything else free is still refused.
+    const mongo: ConnectionAccess = { ...sales, freeRead: true };
+    expect(lockFor("active", null, mongo, undefined, "freeRead")).toBeNull();
+    expect(lockFor("active", null, mongo, undefined, "freeSql")?.kind).toBe("need");
+    expect(lockFor("active", null, sales, undefined, "freeRead")?.kind).toBe("need");
+    expect(tabNeed({ kind: "query" }).need).toBe("freeRead");
   });
 });
 
