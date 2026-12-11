@@ -824,9 +824,10 @@ async fn proxy_one(
 
 #[cfg(test)]
 mod tests {
+    use super::fixture::*;
     use super::*;
-    use russh::server::{self, Auth};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use russh::server;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -870,30 +871,6 @@ mod tests {
             verdict(&ChannelError::TimedOut, true, true),
             Verdict::Redial
         );
-    }
-
-    /// Throwaway host key for the in-process bastion below. Generated for this
-    /// test with `ssh-keygen -t ed25519 -N ""`; it guards nothing.
-    const TEST_HOST_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
-QyNTUxOQAAACBFkhDXVHVxBY2Lq6uttRuneDzRuqu1wqwpP5niwBH08gAAAJgN86qNDfOq
-jQAAAAtzc2gtZWQyNTUxOQAAACBFkhDXVHVxBY2Lq6uttRuneDzRuqu1wqwpP5niwBH08g
-AAAEBV/5ZmRKBjAklL1FiZULZi3LH5rPONK0LklzJJdjvUcEWSENdUdXEFjYurq621G6d4
-PNG6q7XCrCk/meLAEfTyAAAAFWh1Z2lubmRiLXRlc3QtYmFzdGlvbg==
------END OPENSSH PRIVATE KEY-----
-";
-
-    /// [`TEST_HOST_KEY`] certified as a host key by a throwaway CA
-    /// (`ssh-keygen -s ca -I huginndb-test-bastion -h -n 127.0.0.1`), valid
-    /// forever. It guards nothing either.
-    const TEST_HOST_CERT: &str = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIO1i7WZXKfGu+of2alHk0ruQjH+72+YKweg7Cxk6hakxAAAAIEWSENdUdXEFjYurq621G6d4PNG6q7XCrCk/meLAEfTyAAAAAAAAAAAAAAACAAAAFWh1Z2lubmRiLXRlc3QtYmFzdGlvbgAAAA0AAAAJMTI3LjAuMC4xAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAg1ncTwf7aM61FIdGLx9tbkov52zhWddzGRJh+mvMgz0sAAABTAAAAC3NzaC1lZDI1NTE5AAAAQHkHGaIZH91h8aGP3+74TZWIuBTN9T/luc4Veimvpbl6UFYcdKu2IJW44l/FnTzL0e9bizlQYEz+CgiGp2EZYAU= huginndb-test-bastion";
-
-    fn test_host_key() -> russh::keys::PrivateKey {
-        russh::keys::decode_secret_key(TEST_HOST_KEY, None).unwrap()
-    }
-
-    fn test_host_cert() -> russh::keys::Certificate {
-        russh::keys::Certificate::from_openssh(TEST_HOST_CERT).unwrap()
     }
 
     /// The fingerprint of [`TEST_HOST_KEY`] as the bare key a server presents.
@@ -1035,149 +1012,6 @@ PNG6q7XCrCk/meLAEfTyAAAAFWh1Z2lubmRiLXRlc3QtYmFzdGlvbg==
                 Some(bare_key_fingerprint())
             );
         }
-    }
-
-    /// What the in-process bastion has seen: how many logins it accepted, and
-    /// how many of those sessions are still alive — the number a server-side
-    /// limit on SSH sessions counts.
-    #[derive(Default)]
-    struct Seen {
-        logins: AtomicUsize,
-        live: AtomicUsize,
-        /// Stall the next `direct-tcpip` open for [`STALL`]. The stall holds
-        /// the server's session loop, so the session also stops answering
-        /// pings — which is what a session the network dropped looks like from
-        /// the client.
-        stall_next: AtomicBool,
-        /// Every password login attempted, accepted or not: what a rule that
-        /// bans an address for repeated logins counts.
-        attempts: AtomicUsize,
-        /// Reject every login while set — a bastion that has banned us.
-        refuse_logins: AtomicBool,
-        /// The server side of every session, so a test can end them.
-        sessions: parking_lot::Mutex<Vec<server::Handle>>,
-    }
-
-    impl Seen {
-        /// End every session from the server side, as a bastion restart or a
-        /// firewall reset would.
-        async fn drop_every_session(&self) {
-            let sessions: Vec<_> = self.sessions.lock().drain(..).collect();
-            for session in sessions {
-                let _ = session
-                    .disconnect(
-                        russh::Disconnect::ByApplication,
-                        "going away".into(),
-                        "en".into(),
-                    )
-                    .await;
-            }
-        }
-    }
-
-    /// Longer than [`CHANNEL_OPEN_TIMEOUT`] plus [`PING_TIMEOUT`], so the
-    /// client has given the session up by the time the stall ends.
-    const STALL: Duration = Duration::from_secs(16);
-
-    struct BastionSession {
-        seen: Arc<Seen>,
-        forward_to: u16,
-        authenticated: bool,
-    }
-
-    impl Drop for BastionSession {
-        fn drop(&mut self) {
-            if self.authenticated {
-                self.seen.live.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-    }
-
-    impl server::Handler for BastionSession {
-        type Error = russh::Error;
-
-        async fn auth_password(
-            &mut self,
-            _user: &str,
-            _password: &str,
-        ) -> Result<Auth, Self::Error> {
-            self.seen.attempts.fetch_add(1, Ordering::SeqCst);
-            if self.seen.refuse_logins.load(Ordering::SeqCst) {
-                return Ok(Auth::reject());
-            }
-            self.authenticated = true;
-            self.seen.logins.fetch_add(1, Ordering::SeqCst);
-            self.seen.live.fetch_add(1, Ordering::SeqCst);
-            Ok(Auth::Accept)
-        }
-
-        async fn channel_open_direct_tcpip(
-            &mut self,
-            channel: russh::Channel<server::Msg>,
-            _host_to_connect: &str,
-            _port_to_connect: u32,
-            _originator_address: &str,
-            _originator_port: u32,
-            reply: server::ChannelOpenHandle,
-            _session: &mut server::Session,
-        ) -> Result<(), Self::Error> {
-            if self.seen.stall_next.swap(false, Ordering::SeqCst) {
-                tokio::time::sleep(STALL).await;
-            }
-            reply.accept().await;
-            let port = self.forward_to;
-            tokio::spawn(async move {
-                if let Ok(mut upstream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await
-                {
-                    let mut stream = channel.into_stream();
-                    let _ = copy_bidirectional(&mut stream, &mut upstream).await;
-                }
-            });
-            Ok(())
-        }
-    }
-
-    /// An echo server standing in for the database, and an SSH bastion in
-    /// front of it. Returns the bastion's port and what it has seen.
-    async fn bastion() -> (u16, Arc<Seen>) {
-        let echo = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let echo_port = echo.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = echo.accept().await {
-                tokio::spawn(async move {
-                    let (mut r, mut w) = socket.split();
-                    let _ = tokio::io::copy(&mut r, &mut w).await;
-                });
-            }
-        });
-
-        let config = Arc::new(server::Config {
-            keys: vec![test_host_key()],
-            auth_rejection_time: Duration::from_millis(0),
-            ..Default::default()
-        });
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Seen::default());
-        let for_server = seen.clone();
-        tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                let handler = BastionSession {
-                    seen: for_server.clone(),
-                    forward_to: echo_port,
-                    authenticated: false,
-                };
-                let config = config.clone();
-                let seen = for_server.clone();
-                tokio::spawn(async move {
-                    if let Ok(running) = server::run_stream(config, socket, handler).await {
-                        seen.sessions.lock().push(running.handle());
-                        let _ = running.await;
-                    }
-                });
-            }
-        });
-        (port, seen)
     }
 
     async fn eventually(what: &str, check: impl Fn() -> bool) {
@@ -1431,5 +1265,200 @@ PNG6q7XCrCk/meLAEfTyAAAAFWh1Z2lubmRiLXRlc3QtYmFzdGlvbg==
         assert_eq!(&echoed, b"back");
         assert_eq!(seen.live.load(Ordering::SeqCst), 1);
         drop(handle);
+    }
+}
+
+/// An in-process SSH bastion for tests, here rather than inside `tests` so a
+/// test elsewhere — a pool or a route opened through a tunnel — can stand one
+/// up without reimplementing the server.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use russh::server::{self, Auth};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::copy_bidirectional;
+    use tokio::net::TcpListener;
+
+    /// Throwaway host key for the in-process bastion below. Generated for this
+    /// test with `ssh-keygen -t ed25519 -N ""`; it guards nothing.
+    const TEST_HOST_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+QyNTUxOQAAACBFkhDXVHVxBY2Lq6uttRuneDzRuqu1wqwpP5niwBH08gAAAJgN86qNDfOq
+jQAAAAtzc2gtZWQyNTUxOQAAACBFkhDXVHVxBY2Lq6uttRuneDzRuqu1wqwpP5niwBH08g
+AAAEBV/5ZmRKBjAklL1FiZULZi3LH5rPONK0LklzJJdjvUcEWSENdUdXEFjYurq621G6d4
+PNG6q7XCrCk/meLAEfTyAAAAFWh1Z2lubmRiLXRlc3QtYmFzdGlvbg==
+-----END OPENSSH PRIVATE KEY-----
+";
+
+    /// [`TEST_HOST_KEY`] certified as a host key by a throwaway CA
+    /// (`ssh-keygen -s ca -I huginndb-test-bastion -h -n 127.0.0.1`), valid
+    /// forever. It guards nothing either.
+    const TEST_HOST_CERT: &str = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIO1i7WZXKfGu+of2alHk0ruQjH+72+YKweg7Cxk6hakxAAAAIEWSENdUdXEFjYurq621G6d4PNG6q7XCrCk/meLAEfTyAAAAAAAAAAAAAAACAAAAFWh1Z2lubmRiLXRlc3QtYmFzdGlvbgAAAA0AAAAJMTI3LjAuMC4xAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAg1ncTwf7aM61FIdGLx9tbkov52zhWddzGRJh+mvMgz0sAAABTAAAAC3NzaC1lZDI1NTE5AAAAQHkHGaIZH91h8aGP3+74TZWIuBTN9T/luc4Veimvpbl6UFYcdKu2IJW44l/FnTzL0e9bizlQYEz+CgiGp2EZYAU= huginndb-test-bastion";
+
+    pub(crate) fn test_host_key() -> russh::keys::PrivateKey {
+        russh::keys::decode_secret_key(TEST_HOST_KEY, None).unwrap()
+    }
+
+    pub(crate) fn test_host_cert() -> russh::keys::Certificate {
+        russh::keys::Certificate::from_openssh(TEST_HOST_CERT).unwrap()
+    }
+
+    /// What the in-process bastion has seen: how many logins it accepted, and
+    /// how many of those sessions are still alive — the number a server-side
+    /// limit on SSH sessions counts.
+    #[derive(Default)]
+    pub(crate) struct Seen {
+        pub(crate) logins: AtomicUsize,
+        pub(crate) live: AtomicUsize,
+        /// Stall the next `direct-tcpip` open for [`STALL`]. The stall holds
+        /// the server's session loop, so the session also stops answering
+        /// pings — which is what a session the network dropped looks like from
+        /// the client.
+        pub(crate) stall_next: AtomicBool,
+        /// Every password login attempted, accepted or not: what a rule that
+        /// bans an address for repeated logins counts.
+        pub(crate) attempts: AtomicUsize,
+        /// Reject every login while set — a bastion that has banned us.
+        pub(crate) refuse_logins: AtomicBool,
+        /// The server side of every session, so a test can end them.
+        pub(crate) sessions: parking_lot::Mutex<Vec<server::Handle>>,
+        /// The `host:port` every `direct-tcpip` channel asked for, in order:
+        /// where a tunnel was told the server is. The bastion forwards every
+        /// channel to its own `forward_to` whatever was asked.
+        pub(crate) targets: parking_lot::Mutex<Vec<(String, u32)>>,
+    }
+
+    impl Seen {
+        /// End every session from the server side, as a bastion restart or a
+        /// firewall reset would.
+        pub(crate) async fn drop_every_session(&self) {
+            let sessions: Vec<_> = self.sessions.lock().drain(..).collect();
+            for session in sessions {
+                let _ = session
+                    .disconnect(
+                        russh::Disconnect::ByApplication,
+                        "going away".into(),
+                        "en".into(),
+                    )
+                    .await;
+            }
+        }
+    }
+
+    /// Longer than [`super::CHANNEL_OPEN_TIMEOUT`] plus [`super::PING_TIMEOUT`], so the
+    /// client has given the session up by the time the stall ends.
+    pub(crate) const STALL: Duration = Duration::from_secs(16);
+
+    pub(crate) struct BastionSession {
+        pub(crate) seen: Arc<Seen>,
+        pub(crate) forward_to: u16,
+        pub(crate) authenticated: bool,
+    }
+
+    impl Drop for BastionSession {
+        fn drop(&mut self) {
+            if self.authenticated {
+                self.seen.live.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    impl server::Handler for BastionSession {
+        type Error = russh::Error;
+
+        async fn auth_password(
+            &mut self,
+            _user: &str,
+            _password: &str,
+        ) -> Result<Auth, Self::Error> {
+            self.seen.attempts.fetch_add(1, Ordering::SeqCst);
+            if self.seen.refuse_logins.load(Ordering::SeqCst) {
+                return Ok(Auth::reject());
+            }
+            self.authenticated = true;
+            self.seen.logins.fetch_add(1, Ordering::SeqCst);
+            self.seen.live.fetch_add(1, Ordering::SeqCst);
+            Ok(Auth::Accept)
+        }
+
+        async fn channel_open_direct_tcpip(
+            &mut self,
+            channel: russh::Channel<server::Msg>,
+            host_to_connect: &str,
+            port_to_connect: u32,
+            _originator_address: &str,
+            _originator_port: u32,
+            reply: server::ChannelOpenHandle,
+            _session: &mut server::Session,
+        ) -> Result<(), Self::Error> {
+            self.seen
+                .targets
+                .lock()
+                .push((host_to_connect.to_string(), port_to_connect));
+            if self.seen.stall_next.swap(false, Ordering::SeqCst) {
+                tokio::time::sleep(STALL).await;
+            }
+            reply.accept().await;
+            let port = self.forward_to;
+            tokio::spawn(async move {
+                if let Ok(mut upstream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await
+                {
+                    let mut stream = channel.into_stream();
+                    let _ = copy_bidirectional(&mut stream, &mut upstream).await;
+                }
+            });
+            Ok(())
+        }
+    }
+
+    /// An echo server standing in for the database, and an SSH bastion in
+    /// front of it. Returns the bastion's port and what it has seen.
+    pub(crate) async fn bastion() -> (u16, Arc<Seen>) {
+        let echo = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let echo_port = echo.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = echo.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = socket.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        bastion_forwarding_to(echo_port).await
+    }
+
+    /// An SSH bastion that forwards every channel to `127.0.0.1:forward_to`,
+    /// whatever host the channel asked for. Pointing it at a port nothing
+    /// listens on makes every connection through the tunnel end at once —
+    /// what a driver reaching no database through a working tunnel sees.
+    pub(crate) async fn bastion_forwarding_to(forward_to: u16) -> (u16, Arc<Seen>) {
+        let config = Arc::new(server::Config {
+            keys: vec![test_host_key()],
+            auth_rejection_time: Duration::from_millis(0),
+            ..Default::default()
+        });
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Seen::default());
+        let for_server = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let handler = BastionSession {
+                    seen: for_server.clone(),
+                    forward_to,
+                    authenticated: false,
+                };
+                let config = config.clone();
+                let seen = for_server.clone();
+                tokio::spawn(async move {
+                    if let Ok(running) = server::run_stream(config, socket, handler).await {
+                        seen.sessions.lock().push(running.handle());
+                        let _ = running.await;
+                    }
+                });
+            }
+        });
+        (port, seen)
     }
 }
