@@ -843,10 +843,16 @@ nombres dentro de la base (`dbo`, `public`), nunca la base en sí.
   de conexiones del servidor como cualquier base que expandas en el
   explorador.
 - Sin la app, el conector la abre él mismo y necesita sitio en su propio
-  presupuesto: con el `--max-connections 2` por defecto, el pool de la propia
-  conexión ya lo ocupa entero y la llamada se rechaza diciéndolo. Abre la app,
-  sube `--max-connections` o nombra la base en la sentencia
-  (`SELECT … FROM otra_bd.dbo.clientes`).
+  presupuesto. El pool de la propia conexión deja sitio para una sesión de
+  base de datos cuando el presupuesto lo permite, igual que la app, y una
+  sesión ociosa en otra base del mismo servidor se cierra para hacer sitio a
+  la siguiente (se vuelve a abrir sola cuando una llamada nombra otra vez esa
+  base). El `--max-connections 2` por defecto no da para las dos, así que una
+  llamada que nombra una base se rechaza indicando el presupuesto que sí
+  cabe: `--max-connections 4` para una conexión y una base. Si el límite
+  propio de la conexión en HuginnDB es el menor de los dos, el mensaje nombra
+  ese límite. Si no, abre la app o, en MySQL y SQL Server, nombra la base en
+  la sentencia (`SELECT … FROM otra_bd.dbo.clientes`).
 - Una base que la política de la organización oculta a la IA se rechaza antes
   de abrir ninguna sesión.
 - SQLite rechaza `database`: un fichero es una sola base.

@@ -306,12 +306,172 @@ fn clamp_secs(n: i64) -> u32 {
 }
 
 /// How much of a server's budget a pool this process opens asks for: a
-/// connection's own pool takes what is left, a per-database view only the
-/// floor (see `Huginn::open_local_view`).
+/// connection's own pool takes [`parent_request`], a per-database view only
+/// the floor (see `Huginn::open_local_view`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PoolShare {
     Whole,
     Floor,
+}
+
+/// Which of the two limits on a server's budget binds for one connection:
+/// `--max-connections`, or the connection's own limit in HuginnDB when that
+/// is lower. An exhausted-budget message has to name the one that binds —
+/// raising the other changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BudgetLimit {
+    /// `--max-connections`, the budget in force.
+    Flag(u32),
+    /// The connection's own `max_connections` (`own`), below the flag.
+    Connection { own: u32, flag: u32 },
+}
+
+impl BudgetLimit {
+    fn of(profile: &crate::state::ConnectionProfile, flag: u32) -> Self {
+        let own = crate::db::pool::endpoint_budget(profile, flag);
+        if profile.max_connections.is_some() && own < flag {
+            Self::Connection { own, flag }
+        } else {
+            Self::Flag(own.min(flag))
+        }
+    }
+
+    /// The budget this process may spend on the connection's server.
+    fn budget(self) -> u32 {
+        match self {
+            Self::Flag(budget) => budget,
+            Self::Connection { own, .. } => own,
+        }
+    }
+
+    /// What to change so the budget reaches `needed`.
+    fn remedy(self, needed: u32) -> String {
+        const RESTART: &str = "an MCP client passes it when it starts the server, so restart \
+                               the client after changing it";
+        match self {
+            Self::Flag(_) => {
+                format!("start the connector with --max-connections {needed} ({RESTART})")
+            }
+            Self::Connection { own, flag } if flag < needed => format!(
+                "raise this connection's own limit in HuginnDB (now {own}) to at least {needed}, \
+                 and start the connector with --max-connections {needed} ({RESTART})"
+            ),
+            Self::Connection { own, .. } => format!(
+                "raise this connection's own limit in HuginnDB (now {own}) to at least {needed}"
+            ),
+        }
+    }
+}
+
+/// What a connection's own pool asks for out of `budget`: the app's
+/// [`crate::db::pool::top_level_request`], leaving one view's worth behind
+/// when the budget can spare it. It used to ask for the whole budget, so the
+/// first database a call named never fit — at any `--max-connections`, since
+/// raising the flag only grew the parent.
+fn parent_request(budget: u32) -> u32 {
+    crate::db::pool::top_level_request(budget, crate::db::pool::MIN_MAX_CONNECTIONS).min(budget)
+}
+
+/// Reserve the floor of `key`'s budget for a per-database view, closing this
+/// process's idle views on the same server, least recently used first, until
+/// it fits — the reclaim the app's `reserve_top_level` does. A view reopens
+/// by itself the next time a call names its database, so it is a cheap thing
+/// to lose; the view being opened is not in the map yet, so it is never its
+/// own victim.
+async fn reserve_view(
+    state: &AppState,
+    key: &crate::db::endpoint::EndpointKey,
+    budget: u32,
+) -> Result<crate::db::endpoint::EndpointGrant, crate::db::endpoint::EndpointExhausted> {
+    let floor = crate::db::pool::MIN_MAX_CONNECTIONS;
+    let mut reclaimable = state.connections.read().views_on_endpoint_by_lru(key);
+    loop {
+        match state.endpoints.reserve(key, floor, budget, floor) {
+            Ok(grant) => return Ok(grant),
+            Err(exhausted) => {
+                if reclaimable.is_empty() {
+                    return Err(exhausted);
+                }
+                let victim = reclaimable.remove(0);
+                let removed = state.connections.write().remove(&victim);
+                if let Some(active) = removed {
+                    crate::db::pool::close_pool(
+                        &active.pool,
+                        crate::db::pool::PoolOwnership::BorrowedView,
+                        crate::db::pool::CLOSE_TIMEOUT,
+                    )
+                    .await;
+                    // stderr, not stdout: stdout is the JSON-RPC channel.
+                    eprintln!(
+                        "[huginndb-mcp] closed database pool {victim} to make room on its server"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The refusal of a connection's own pool: `parents` top-level pools on the
+/// server, this one included, did not fit.
+fn parent_exhausted_message(
+    e: &crate::db::endpoint::EndpointExhausted,
+    limit: BudgetLimit,
+    parents: u32,
+) -> String {
+    let fit =
+        match crate::db::pool::budget_for_views(parents, 0, crate::db::pool::MIN_MAX_CONNECTIONS) {
+            Some(needed) => format!(
+                "{parents} connections to that server need a budget of at least {needed}: {}.",
+                limit.remedy(needed)
+            ),
+            None => format!(
+                "No budget this connector accepts (up to {}) fits {parents} connections to that \
+             server.",
+                crate::db::pool::MAX_MAX_CONNECTIONS
+            ),
+        };
+    format!(
+        "this MCP connector's budget for {} is spent ({}/{} in use). {fit}",
+        e.label, e.in_use, e.budget
+    )
+}
+
+/// The refusal of a per-database view, quoting a budget that would really
+/// fit it ([`crate::db::pool::budget_for_views`]) rather than `in_use + 2`,
+/// which the parent would swallow again on the next start.
+fn view_exhausted_message(
+    e: &crate::db::endpoint::EndpointExhausted,
+    profile: &crate::state::ConnectionProfile,
+    limit: BudgetLimit,
+    parents: u32,
+) -> String {
+    let fit =
+        match crate::db::pool::budget_for_views(parents, 1, crate::db::pool::MIN_MAX_CONNECTIONS) {
+            Some(needed) => format!(
+                "A connection and one database pool need a budget of at least {needed}: {}.",
+                limit.remedy(needed)
+            ),
+            None => format!(
+                "No budget this connector accepts (up to {}) fits one more pool on that server.",
+                crate::db::pool::MAX_MAX_CONNECTIONS
+            ),
+        };
+    // Only where a query can address another database on the same session.
+    let cross = match profile.driver {
+        crate::state::Driver::Mysql => {
+            ", or name the database in the query itself (database.table)"
+        }
+        crate::state::Driver::MsSql => {
+            ", or name the database in the query itself (database.schema.table)"
+        }
+        _ => "",
+    };
+    format!(
+        "reaching database {:?} needs a pool of its own on {}, and this MCP connector's budget \
+         there is spent ({}/{} in use, after closing its idle database pools). {fit} Or open \
+         HuginnDB, which serves the connector and opens the database itself{cross}.",
+        profile.database, e.label, e.in_use, e.budget
+    )
 }
 
 /// Where a call names its data, once the driver has said what the database
@@ -1588,12 +1748,13 @@ impl Huginn {
     /// `<connection_id>::db::<name>`, the way the app's `open_database_view`
     /// does it.
     ///
-    /// It reserves only the floor of the server's budget, because the parent
-    /// pool has already reserved the rest — and with this connector's default
-    /// budget that leaves nothing, so the first view is refused with a message
-    /// that says how to get it (open the app, or raise `--max-connections`).
-    /// Shrinking every parent to make room would cost each call that never
-    /// names a database; failing loudly costs only the one that does.
+    /// It reserves only the floor of the server's budget. The parent left one
+    /// view's worth of the budget behind ([`parent_request`]) when the budget
+    /// can spare it, and an idle view on the same server is closed to make
+    /// room before this one is refused ([`reserve_view`]). Under this
+    /// connector's default budget of 2 nothing can be spared, so the first
+    /// view is refused with a message that quotes the budget that would fit
+    /// ([`view_exhausted_message`]).
     async fn open_local_view(
         &self,
         view_id: &str,
@@ -1644,43 +1805,37 @@ impl Huginn {
         // this process holds against the same host — the same endpoint
         // accounting the desktop app does, in this process's own registry,
         // since the two cannot see each other's pools.
-        let budget = crate::db::pool::endpoint_budget(&profile, self.config.max_connections)
-            .min(self.config.max_connections);
-        let (requested, floor) = match share {
-            PoolShare::Whole => (budget, 1),
-            PoolShare::Floor => (
-                crate::db::pool::MIN_MAX_CONNECTIONS,
-                crate::db::pool::MIN_MAX_CONNECTIONS,
-            ),
-        };
+        let limit = BudgetLimit::of(&profile, self.config.max_connections);
+        let budget = limit.budget();
         let grant = match crate::db::endpoint::EndpointKey::for_profile(&profile) {
-            Some(key) => Some(
-                self.state
+            Some(key) => Some(match share {
+                // As the app's `top_level_request`: leave one view's worth of
+                // the budget behind, so naming a database is not refused by
+                // the very connection it rides on. Under a budget too small
+                // for both (the default of 2) the parent still takes it all,
+                // and the view's message says what budget would fit.
+                PoolShare::Whole => self
+                    .state
                     .endpoints
-                    .reserve(&key, requested, budget, floor)
+                    .reserve(&key, parent_request(budget), budget, 1)
                     .map_err(|e| {
-                        crate::error::AppError::TooManyConnections(match share {
-                            PoolShare::Whole => format!(
-                                "this MCP connector's budget for {} is spent ({}/{} in use). \
-                                 Raise --max-connections, or the connection's limit in \
-                                 HuginnDB.",
-                                e.label, e.in_use, e.budget
-                            ),
-                            PoolShare::Floor => format!(
-                                "reaching database {:?} needs a pool of its own on {}, and this \
-                                 MCP connector's budget there is spent ({}/{} in use). Open \
-                                 HuginnDB (it serves the connector and opens the database for \
-                                 it), raise --max-connections to at least {}, or name the \
-                                 database in the query itself (database.schema.table).",
-                                profile.database,
-                                e.label,
-                                e.in_use,
-                                e.budget,
-                                e.in_use + crate::db::pool::MIN_MAX_CONNECTIONS
-                            ),
-                        })
+                        let parents = self.state.connections.read().top_level_on_endpoint(&key);
+                        crate::error::AppError::TooManyConnections(parent_exhausted_message(
+                            &e,
+                            limit,
+                            parents + 1,
+                        ))
                     })?,
-            ),
+                PoolShare::Floor => reserve_view(&self.state, &key, budget).await.map_err(|e| {
+                    let parents = self.state.connections.read().top_level_on_endpoint(&key);
+                    crate::error::AppError::TooManyConnections(view_exhausted_message(
+                        &e,
+                        &profile,
+                        limit,
+                        parents.max(1),
+                    ))
+                })?,
+            }),
             None => None,
         };
         let limits = match &grant {
@@ -3933,6 +4088,181 @@ mod tests {
         }
     }
     use crate::state::{ActivePool, DbPool};
+
+    // -----------------------------------------------------------------------
+    // How the sidecar shares a server's budget between a connection and the
+    // databases a call names
+    // -----------------------------------------------------------------------
+
+    fn mysql_profile(max_connections: Option<u32>) -> crate::state::ConnectionProfile {
+        crate::state::ConnectionProfile {
+            driver: crate::state::Driver::Mysql,
+            host: "db.example".into(),
+            port: 3306,
+            database: "nexus".into(),
+            max_connections,
+            ..crate::testkit::profile("p")
+        }
+    }
+
+    fn lazy_pool() -> DbPool {
+        DbPool::Sqlite(
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .connect_lazy("sqlite::memory:")
+                .expect("a lazy pool touches nothing"),
+        )
+    }
+
+    #[test]
+    fn a_connection_leaves_room_for_one_database_when_the_budget_can_spare_it() {
+        // The default budget cannot fit both: the parent keeps the floor.
+        assert_eq!(parent_request(2), 2);
+        assert_eq!(parent_request(3), 2);
+        // The two budgets the bug was reproduced with: the parent used to take
+        // all 6 and all 8, so the view was refused at 6/6 and 8/8.
+        assert_eq!(parent_request(4), 2);
+        assert_eq!(parent_request(6), 4);
+        assert_eq!(parent_request(8), crate::db::pool::TOP_LEVEL_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_database_view_fits_beside_its_connection_at_the_reported_budgets() {
+        for budget in [4, 6, 8] {
+            let state = AppState::new();
+            let key = crate::db::endpoint::EndpointKey::for_profile(&mysql_profile(None)).unwrap();
+            let _parent = state
+                .endpoints
+                .reserve(&key, parent_request(budget), budget, 1)
+                .unwrap();
+            let view = reserve_view(&state, &key, budget)
+                .await
+                .unwrap_or_else(|e| {
+                    panic!("budget {budget}: view refused at {}/{}", e.in_use, e.budget)
+                });
+            assert_eq!(view.amount(), crate::db::pool::MIN_MAX_CONNECTIONS);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_idle_view_on_the_same_server_makes_room_for_the_next() {
+        let state = AppState::new();
+        let key = crate::db::endpoint::EndpointKey::for_profile(&mysql_profile(None)).unwrap();
+        let budget = 4;
+        let parent = state
+            .endpoints
+            .reserve(&key, parent_request(budget), budget, 1)
+            .unwrap();
+        let first = reserve_view(&state, &key, budget).await.unwrap();
+        {
+            let mut conns = state.connections.write();
+            conns.insert(
+                "p".into(),
+                ActivePool {
+                    _endpoint: Some(parent),
+                    ..ActivePool::bare(lazy_pool())
+                },
+            );
+            conns.insert(
+                "p::db::a".into(),
+                ActivePool {
+                    _endpoint: Some(first),
+                    ..ActivePool::bare(lazy_pool())
+                },
+            );
+        }
+
+        let second = reserve_view(&state, &key, budget).await;
+
+        assert!(second.is_ok(), "the idle view should have been closed");
+        let conns = state.connections.read();
+        assert!(!conns.contains("p::db::a"));
+        assert!(
+            conns.contains("p"),
+            "the connection itself is never reclaimed"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_no_view_to_reclaim_the_view_is_refused() {
+        let state = AppState::new();
+        let key = crate::db::endpoint::EndpointKey::for_profile(&mysql_profile(None)).unwrap();
+        let _parent = state
+            .endpoints
+            .reserve(&key, parent_request(2), 2, 1)
+            .unwrap();
+        let e = reserve_view(&state, &key, 2).await.unwrap_err();
+        assert_eq!((e.in_use, e.budget), (2, 2));
+    }
+
+    #[test]
+    fn the_limit_that_binds_is_the_lower_of_the_flag_and_the_connections_own() {
+        assert_eq!(
+            BudgetLimit::of(&mysql_profile(None), 6),
+            BudgetLimit::Flag(6)
+        );
+        assert_eq!(
+            BudgetLimit::of(&mysql_profile(Some(10)), 6),
+            BudgetLimit::Flag(6)
+        );
+        assert_eq!(
+            BudgetLimit::of(&mysql_profile(Some(3)), 6),
+            BudgetLimit::Connection { own: 3, flag: 6 }
+        );
+        assert_eq!(BudgetLimit::of(&mysql_profile(Some(3)), 6).budget(), 3);
+    }
+
+    fn exhausted(in_use: u32, budget: u32) -> crate::db::endpoint::EndpointExhausted {
+        crate::db::endpoint::EndpointExhausted {
+            label: "db.example:3306".into(),
+            budget,
+            in_use,
+        }
+    }
+
+    #[test]
+    fn a_refused_view_quotes_a_budget_that_fits_it() {
+        // The default budget: a view needs 4, not "in use + 2" — which was
+        // also 4 here, but 8 after a restart at 6, and 10 after one at 8.
+        let msg = view_exhausted_message(
+            &exhausted(2, 2),
+            &mysql_profile(None),
+            BudgetLimit::Flag(2),
+            1,
+        );
+        assert!(msg.contains("--max-connections 4"), "{msg}");
+        assert!(msg.contains("restart"), "{msg}");
+        assert!(msg.contains("database.table"), "{msg}");
+    }
+
+    #[test]
+    fn a_refused_view_names_the_connections_own_limit_when_that_binds() {
+        let limit = BudgetLimit::Connection { own: 2, flag: 8 };
+        let msg = view_exhausted_message(&exhausted(2, 2), &mysql_profile(Some(2)), limit, 1);
+        assert!(
+            msg.contains("own limit in HuginnDB (now 2) to at least 4"),
+            "{msg}"
+        );
+        assert!(
+            !msg.contains("--max-connections"),
+            "the flag is already enough: {msg}"
+        );
+    }
+
+    #[test]
+    fn a_refused_view_offers_a_qualified_name_only_where_one_works() {
+        let pg = crate::state::ConnectionProfile {
+            driver: crate::state::Driver::Postgres,
+            ..mysql_profile(None)
+        };
+        let msg = view_exhausted_message(&exhausted(2, 2), &pg, BudgetLimit::Flag(2), 1);
+        assert!(!msg.contains("name the database in the query"), "{msg}");
+    }
+
+    #[test]
+    fn a_refused_connection_quotes_a_budget_for_every_connection_on_the_server() {
+        let msg = parent_exhausted_message(&exhausted(2, 2), BudgetLimit::Flag(2), 2);
+        assert!(msg.contains("--max-connections 4"), "{msg}");
+    }
 
     fn args(v: &[&str]) -> Vec<String> {
         // Prepend a dummy program name; Config::from_args skips argv[0].

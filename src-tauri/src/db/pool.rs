@@ -186,6 +186,28 @@ pub fn top_level_request(budget: u32, child_request: u32) -> u32 {
         .clamp(MIN_MAX_CONNECTIONS, TOP_LEVEL_REQUEST)
 }
 
+/// The smallest server budget under which `parents` top-level pools, each
+/// sized by [`top_level_request`], still leave room for `views` per-database
+/// pools of `child_request` each — or `None` when no budget up to
+/// [`MAX_MAX_CONNECTIONS`] does.
+///
+/// The inverse of [`top_level_request`], and the number an "exhausted" message
+/// may quote. It is not `in_use + child_request`: a bigger budget also makes
+/// every parent opened under it bigger, so that sum is a number the parent
+/// swallows again on the next start (the MCP sidecar used to recommend exactly
+/// that). Searched rather than solved, because `top_level_request` is a clamp
+/// and the range is 63 values.
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+pub fn budget_for_views(parents: u32, views: u32, child_request: u32) -> Option<u32> {
+    (MIN_MAX_CONNECTIONS..=MAX_MAX_CONNECTIONS).find(|&budget| {
+        let parent = top_level_request(budget, child_request).min(budget);
+        parents
+            .saturating_mul(parent)
+            .saturating_add(views.saturating_mul(child_request))
+            <= budget
+    })
+}
+
 /// Resolved sizing for one pool.
 ///
 /// Constructed from an [`crate::db::endpoint::EndpointGrant`] rather than from
@@ -880,5 +902,27 @@ mod tests {
         // the parent becoming deadlock-prone to make room.
         assert_eq!(top_level_request(2, 2), MIN_MAX_CONNECTIONS);
         assert_eq!(top_level_request(3, 2), MIN_MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn the_budget_for_a_view_counts_the_parent_it_also_grows() {
+        // One parent and one view: 2 + 2. The case the MCP sidecar's default
+        // budget of 2 cannot meet, and the number its message has to quote.
+        assert_eq!(budget_for_views(1, 1, 2), Some(4));
+        // No view at all: the floor is enough.
+        assert_eq!(budget_for_views(1, 0, 2), Some(MIN_MAX_CONNECTIONS));
+        // Two views: under 6 the parent takes 4 and leaves one view's worth;
+        // the parent stops growing at TOP_LEVEL_REQUEST, so 5 + 2 + 2.
+        assert_eq!(budget_for_views(1, 2, 2), Some(9));
+        // Whatever is quoted must actually fit once the parent is resized.
+        for views in 0..5 {
+            let budget = budget_for_views(1, views, 2).unwrap();
+            assert!(top_level_request(budget, 2) + views * 2 <= budget);
+        }
+    }
+
+    #[test]
+    fn no_budget_is_quoted_when_none_fits() {
+        assert_eq!(budget_for_views(20, 20, 2), None);
     }
 }
