@@ -8,6 +8,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ## [Sin publicar]
 
+### Añadido
+
+- **VPN, primera pieza: el agente que ejecutará una sesión VPN** (#373). Aún
+  no se ve en la aplicación. `huginndb-vpn` es un programa aparte que ejecuta
+  una sesión OpenVPN sin adaptador de red, sin permisos de administrador y sin
+  tocar las rutas del equipo, y publica puertos locales que llevan a
+  servidores dentro de la VPN. Solo la usarán las conexiones de HuginnDB; el
+  resto del equipo nunca ve la VPN.
+  - Inicia sesión con usuario y contraseña y un código de un solo uso, vuelve
+    a pedir el código cuando el servidor lo exige tras una reconexión, y
+    resuelve nombres de host con los servidores DNS que da la VPN.
+  - El perfil y todos los secretos le llegan por una tubería privada, nunca en
+    su línea de órdenes ni en su entorno, y su registro nunca los contiene.
+  - Quien trabaje en él necesita vcpkg y un compilador de C++; compilar la
+    aplicación no (ver CONTRIBUTING). Su código de terceros, entre él el
+    núcleo de OpenVPN 3 bajo MPL-2.0, está en
+    `src-tauri/vpn-agent/THIRD_PARTY.md`. Diseño: ADR #147.
+
 ### Corregido
 
 - **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en

@@ -30,6 +30,19 @@ pnpm tauri:dev
 
 That launches the Tauri shell with HMR for the React frontend and `cargo` rebuilds for the Rust backend.
 
+### The VPN agent (only if you work on it)
+
+`src-tauri/vpn-agent` builds `huginndb-vpn`, the helper process that runs a VPN session (ADR #147). It is **not** in the Cargo workspace, so building or testing the app never compiles it, and you need none of the following unless you change it.
+
+- **The OpenVPN 3 core** is the git submodule `src-tauri/vpn-agent/vendor/openvpn3`, pinned to a release. You do not have to remember it: the agent's build script runs `git submodule update --init` itself when the submodule is missing. Cloning with `--recurse-submodules` does the same up front.
+- **Its C/C++ libraries** (OpenSSL, asio, lz4, xxhash) come from [vcpkg](https://github.com/microsoft/vcpkg) in manifest mode (`src-tauri/vpn-agent/vcpkg.json`, pinned by `builtin-baseline`). Clone vcpkg once, run its `bootstrap-vcpkg` script and set `VCPKG_ROOT` to it; the first build installs the libraries into `src-tauri/vpn-agent/vcpkg_installed/` (5–15 minutes, mostly OpenSSL), later builds reuse them.
+- A C++17 compiler: MSVC on Windows (the Build Tools the app already needs), Xcode's clang on macOS, GCC or Clang on Linux.
+
+```bash
+export VCPKG_ROOT=/path/to/vcpkg
+cargo test --manifest-path src-tauri/vpn-agent/Cargo.toml
+```
+
 ## Project layout
 
 ```
