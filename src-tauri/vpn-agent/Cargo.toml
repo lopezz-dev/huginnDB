@@ -1,0 +1,42 @@
+[package]
+name = "huginndb-vpn"
+version = "1.40.1"
+description = "HuginnDB's VPN agent: one OpenVPN session, published as local forwards, with no system adapter"
+authors = ["HuginnDB contributors"]
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# Not a member of the src-tauri workspace (it is listed in its `exclude`). This
+# crate compiles the OpenVPN 3 core (vendor/openvpn3, a git submodule) against
+# OpenSSL, asio, lz4 and xxhash from vcpkg, which needs a C++ toolchain and
+# vcpkg; keeping it out of the workspace means building the app never does.
+# It has its own Cargo.lock and target/, and its own CI job.
+#
+# The app never links any of this: it starts this binary as a child process and
+# talks to it over stdin/stdout (crate huginndb-vpn-protocol), so a crash in
+# the C++ ends one VPN session, not the app.
+
+[[bin]]
+name = "huginndb-vpn"
+path = "src/main.rs"
+
+[dependencies]
+huginndb-vpn-protocol = { path = "../vpn-protocol" }
+libc = "0.2"
+zeroize = "1.8"
+smoltcp = { version = "0.12", default-features = false, features = [
+    "std",
+    "log",
+    "medium-ip",
+    "proto-ipv4",
+    "proto-dns",
+    "socket-tcp",
+    "socket-dns",
+    # A VPN commonly pushes two DNS servers; smoltcp keeps one unless told otherwise
+    # and drops the rest without a word.
+    "dns-max-server-count-4",
+] }
+
+[build-dependencies]
+cc = "1.2"

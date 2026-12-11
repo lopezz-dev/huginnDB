@@ -1,0 +1,4 @@
+[submodule "src-tauri/vpn-agent/vendor/openvpn3"]
+	path = src-tauri/vpn-agent/vendor/openvpn3
+	url = https://github.com/OpenVPN/openvpn3.git
+	shallow = true

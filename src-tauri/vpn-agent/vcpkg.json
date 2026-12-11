@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json",
+  "name": "huginndb-vpn",
+  "version-string": "1.40.1",
+  "description": "C/C++ libraries the OpenVPN 3 core is compiled against. openvpn3 itself is the vendor/openvpn3 submodule, not a vcpkg port: the port is an older release built on mbedTLS.",
+  "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
+  "dependencies": [
+    "asio",
+    "lz4",
+    "openssl",
+    "xxhash",
+    {
+      "name": "tap-windows6",
+      "platform": "windows"
+    }
+  ]
+}

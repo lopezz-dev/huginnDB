@@ -9,7 +9,8 @@ name: ci
 #   frontend — TypeScript only
 #   rust     — clippy + tests on Linux and Windows (and macOS, see the matrix)
 #
-# A fourth, `changes`, decides whether a pull request needs `rust` at all.
+# A fourth, `changes`, decides whether a pull request needs `rust` at all, and
+# a fifth, `vpn-agent`, builds the VPN agent, which is not in the workspace.
 #
 # Release bundling lives in release.yml / canary.yml; nothing here builds an
 # installer or touches the signing keys.
@@ -69,6 +70,10 @@ jobs:
       - name: Check formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
+      # The VPN agent is excluded from the workspace, so `--all` above skips it.
+      - name: Check formatting (VPN agent)
+        run: cargo fmt --manifest-path src-tauri/vpn-agent/Cargo.toml -- --check
+
   frontend:
     name: typescript
     runs-on: ubuntu-latest
@@ -118,6 +123,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      vpn: ${{ steps.filter.outputs.vpn }}
     steps:
       # Depth 2 is the pull request's merge commit plus its first parent, the
       # base branch tip it was merged onto, which is exactly the diff to read.
@@ -134,13 +140,25 @@ jobs:
           # above, and the only runs that save the Rust cache.
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "vpn=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           # A diff that cannot be read runs everything rather than nothing.
           if ! files="$(git diff --name-only HEAD^1 HEAD)" || [ -z "$files" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "vpn=true" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          # The VPN agent reads only its own crate, the protocol crate, the
+          # OpenVPN submodule pin (.gitmodules and the gitlink under vpn-agent/)
+          # and CI itself. Unlike the list below, this one names what CAN reach
+          # it: the agent builds nothing else from this repository.
+          if grep -qE '^(src-tauri/vpn-agent/|src-tauri/vpn-protocol/|\.gitmodules$|\.github/)' <<< "$files"; then
+            echo "vpn=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vpn=false" >> "$GITHUB_OUTPUT"
           fi
 
           rust=false
@@ -262,3 +280,87 @@ jobs:
             [ -d "$path" ] && find "$path" -mindepth 1 -maxdepth 1 -exec touch {} +
           done
           exit 0
+
+  # The VPN agent (src-tauri/vpn-agent) is outside the workspace because it
+  # compiles the OpenVPN 3 core against C/C++ libraries from vcpkg (ADR #147);
+  # `rust` above never builds it. This job does, on every platform it ships to,
+  # with the same macOS rule as `rust`.
+  vpn-agent:
+    name: VPN agent (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.vpn == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: >-
+          ${{ fromJSON(
+            (github.event_name == 'push' ||
+             contains(github.event.pull_request.labels.*.name, 'ci:macos'))
+            && '["ubuntu-22.04", "windows-2022", "macos-15"]'
+            || '["ubuntu-22.04", "windows-2022"]'
+          ) }}
+    runs-on: ${{ matrix.platform }}
+    env:
+      # Must match `builtin-baseline` in src-tauri/vpn-agent/vcpkg.json; it is
+      # also part of the cache key, so the two move together.
+      VCPKG_COMMIT: 9eec002df1cd109f8f104cd966a763daf9751489
+    steps:
+      # The OpenVPN core is a submodule pinned to a release; without it the
+      # build script would fetch it itself, but CI says so explicitly.
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+
+      # The libraries vcpkg builds (OpenSSL above all) take 5-15 minutes and
+      # change only when the manifest does, so the installed tree itself is
+      # cached: on a hit the build script finds it and never calls vcpkg. Tens
+      # of MB a platform, against the 10 GB budget the `rust` caches share.
+      - name: Restore the C/C++ libraries
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: src-tauri/vpn-agent/vcpkg_installed
+          key: vcpkg-${{ matrix.platform }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('src-tauri/vpn-agent/vcpkg.json') }}
+
+      - name: Install vcpkg
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet "$VCPKG_COMMIT"
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          else
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri/vpn-agent -> target"
+          key: ${{ matrix.platform }}
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Clippy
+        run: >
+          cargo clippy --manifest-path src-tauri/vpn-agent/Cargo.toml
+          --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --manifest-path src-tauri/vpn-agent/Cargo.toml --locked
+
+      # Saved by pushes only, like every cache here, and only when the libraries
+      # were built in this run (the build script installs them during Clippy).
+      - name: Save the C/C++ libraries
+        if: github.event_name == 'push' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: src-tauri/vpn-agent/vcpkg_installed
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}

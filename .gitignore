@@ -32,6 +32,10 @@ brag-output/
 # Tauri / Rust
 src-tauri/target/
 src-tauri/gen/schemas/
+# The VPN agent builds outside the workspace: its own target/, and the C/C++
+# libraries vcpkg installs from its manifest.
+src-tauri/vpn-agent/target/
+src-tauri/vpn-agent/vcpkg_installed/
 # Staged sidecar binaries (see release.yml) — build output, not source.
 src-tauri/binaries/
 

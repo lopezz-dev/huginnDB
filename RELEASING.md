@@ -71,7 +71,9 @@ They must stay in sync:
 - `src-tauri/tauri.conf.json` → `version`
 - `src-tauri/Cargo.toml` → `[package].version`
 - `src-tauri/mcp-server/Cargo.toml` → `[package].version` (the MCP connector's own crate; not load-bearing for the release, but kept in sync)
-- `src-tauri/Cargo.lock` → the `version` of the two path packages `huginndb` and `huginndb-mcp` only. `cargo check --locked` proves it is right.
+- `src-tauri/vpn-protocol/Cargo.toml` and `src-tauri/vpn-agent/Cargo.toml` → `[package].version` (the VPN agent and its protocol, ADR #147; the agent is built for the app, so it carries its version)
+- `src-tauri/Cargo.lock` → the `version` of the three path packages `huginndb`, `huginndb-mcp` and `huginndb-vpn-protocol` only. `cargo check --locked` proves it is right.
+- `src-tauri/vpn-agent/Cargo.lock` → the `version` of `huginndb-vpn` and `huginndb-vpn-protocol` only; the agent is outside the workspace and keeps its own lock. `cargo metadata --locked --manifest-path src-tauri/vpn-agent/Cargo.toml` proves it without building the agent.
 
 `mcpb/manifest.json` is deliberately **not** on that list: `scripts/build-mcpb.sh` overwrites its `version` from `package.json` when it packages the bundle, so the committed value is a placeholder and cannot drift.
 
@@ -86,6 +88,7 @@ They must stay in sync:
 ```powershell
 pnpm typecheck; pnpm test
 cd src-tauri; cargo check --locked; cargo check --locked -p huginndb-mcp; cargo test --lib
+cargo metadata --locked --format-version 1 --manifest-path vpn-agent/Cargo.toml > $null
 ```
 
 Commit with a long-form message explaining the *why* of the cut, authored by the maintainer and with the committer left alone (overriding `user.email` makes GitHub mark the commit *Unverified*):
