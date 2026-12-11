@@ -46,6 +46,25 @@ pub fn verbs_of(sql: &str) -> Verbs {
     crate::db::sql::verbs(sql)
 }
 
+/// Why `sql` cannot be read, when it is a `db.…` statement the mongosh grammar
+/// rejects — `None` for anything else, SQL included.
+///
+/// [`verbs_of`] reports such a statement as doing everything, which is the
+/// right answer for *authorising* it and the wrong one for *explaining* a
+/// refusal: a caller told "this one writes" about a `find` with a regex
+/// literal goes looking for a write that is not there. This is what the
+/// refusal should say instead.
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+pub fn mongo_parse_error(sql: &str) -> Option<String> {
+    if !shell::looks_like_mongo(sql) {
+        return None;
+    }
+    shell::parse(sql).err().map(|e| match e {
+        crate::error::AppError::InvalidInput(detail) => detail,
+        other => other.to_string(),
+    })
+}
+
 /// The tier `sql` requires, whichever grammar it is written in — derived from
 /// [`verbs_of`], so a tier and a verb set can never describe the same statement
 /// differently.
@@ -85,6 +104,31 @@ mod tests {
         ] {
             assert_eq!(classify_statement(sql), StmtClass::Read, "{sql}");
         }
+    }
+
+    /// What a refusal of an unreadable `db.…` statement says: the parser's
+    /// reason, never "this one writes". The tier stays the strictest.
+    #[test]
+    fn an_unreadable_mongo_statement_reports_why_not_that_it_writes() {
+        for (sql, reason) in [
+            ("db.c.find({}).toArray()", "toArray"),
+            ("db.c.estimatedDocumentCount()", "estimatedDocumentCount"),
+            ("db.c.find({ a: /x/i })", "unexpected character"),
+            ("db.c.find({ d: ISODate('2024-01-01') })", "invalid date"),
+            ("db.getCollectionNames()", "db.<collection>.<method>"),
+        ] {
+            let err = mongo_parse_error(sql).unwrap_or_else(|| panic!("{sql} parsed"));
+            assert!(err.contains(reason), "{sql}: {err}");
+            assert_eq!(classify_statement(sql), StmtClass::Ddl, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_readable_or_sql_statement_has_no_parse_error() {
+        assert_eq!(mongo_parse_error("db.c.find({})"), None);
+        assert_eq!(mongo_parse_error("db.c.insertOne({a: 1})"), None);
+        assert_eq!(mongo_parse_error("SELECT 1"), None);
+        assert_eq!(mongo_parse_error("DELETE FROM t"), None);
     }
 
     #[test]

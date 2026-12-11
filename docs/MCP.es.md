@@ -1090,8 +1090,13 @@ lugar de dejar esta guía desactualizada.
     `find`/`aggregate`/`countDocuments`/`distinct` (MongoDB), clasificado con
     el mismo clasificador de operaciones que usa el editor de consultas de
     escritorio — no una simple coincidencia de palabras clave SQL, así que las
-    lecturas de mongosh no se confunden con escrituras. Toda herramienta de
-    escritura se rechaza.
+    lecturas de mongosh no se confunden con escrituras. `VALUES (…)` y el
+    `TABLE t` de Postgres también son lecturas, y una marca de orden de bytes
+    (BOM) o un comentario delante de la sentencia no cambian su nivel. Una
+    sentencia de MongoDB que la gramática no sabe leer (un literal de
+    expresión regular, `.toArray()`, un método que no tiene) se rechaza como
+    *ilegible*, con el motivo del parser, no como escritura. Toda herramienta
+    de escritura se rechaza.
   - **`data`** — añade DML a nivel de fila: `INSERT`/`UPDATE`/`DELETE` vía
     `run_write`, más las herramientas `insert_row` / `update_cell` /
     `delete_rows` / `run_writes`. Sin cambios de esquema.

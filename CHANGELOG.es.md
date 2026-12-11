@@ -32,6 +32,25 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     no una respuesta que lo ignoró.
   - SQLite rechaza `database`; en MongoDB se acepta junto a `schema`, que
     sigue nombrando allí la base. Ver `docs/MCP.md`.
+- **Conector MCP: una sentencia ya no se rechaza como escritura cuando no lo
+  es.** `run_query` respondía «this one writes — call `run_write`» ante
+  sentencias que no escriben nada:
+  - Una sentencia de MongoDB que la gramática de mongosh no sabe leer (un
+    literal de expresión regular, `.toArray()`, `estimatedDocumentCount()`,
+    una fecha sin hora) se clasifica como si lo hiciera todo, que es lo seguro
+    para autorizarla, y se presentaba como escritura. Ahora `run_query`,
+    `run_write` y `run_queries` dicen que no se pudo leer, con el motivo del
+    parser y la forma de una lectura.
+  - `VALUES (…)` y el `TABLE t` de Postgres son lecturas, en el conector y en
+    el editor de consultas, que ahora muestra sus filas en vez de un recuento.
+  - Una marca de orden de bytes (BOM) delante de una sentencia le ocultaba al
+    clasificador la primera palabra clave. Un `SELECT` se rechazaba como
+    escritura, y un `DROP` caía en el nivel de escritura de filas, que una
+    conexión en `data` permite. Ahora el BOM se salta como un espacio.
+  - La guarda que rechaza en cualquier nivel un `UPDATE` o `DELETE` sin
+    `WHERE` no miraba más allá de un comentario inicial, así que `-- nota`
+    seguido de `DELETE FROM t` pasaba. Ahora se salta los comentarios como el
+    resto del clasificador.
 
 ### Cambiado
 

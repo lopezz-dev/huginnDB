@@ -1294,6 +1294,26 @@ const MONGO_EXPLAIN_HINT: &str = "MongoDB's .explain() is not supported here. Ca
      stage examined and how long it took; the default \"queryPlanner\" returns the plan \
      without running the statement.";
 
+/// The refusal for a `db.…` statement the mongosh grammar cannot read, or
+/// `None` when it can (or is SQL). `.explain()` is left to
+/// [`MONGO_EXPLAIN_HINT`], which says where to go instead.
+///
+/// Names the parser's own reason, which already lists what it accepts at the
+/// point it stopped (methods, cursor modifiers, constructors), and the shape
+/// of a read, so the caller can rewrite rather than escalate to `run_write`.
+fn unreadable_mongo(sql: &str) -> Option<String> {
+    if is_mongo_explain(sql) {
+        return None;
+    }
+    let reason = crate::db::classify::mongo_parse_error(sql)?;
+    Some(format!(
+        "This MongoDB statement could not be read, so it was not run (it was not refused for \
+         writing): {reason}. Write it as db.<collection>.<method>(…): reads are find, findOne, \
+         aggregate, countDocuments and distinct, with .sort/.limit/.skip/.projection/.collation/\
+         .hint after find; values are JSON plus ObjectId(\"…\") and ISODate(\"2024-01-01T00:00:00Z\")."
+    ))
+}
+
 /// Whether `sql` is a MongoDB shell statement that calls `.explain(`.
 ///
 /// A text test, not a parse: the point is precisely that the parser rejects
@@ -1941,6 +1961,14 @@ impl Huginn {
         let verbs = crate::db::classify::verbs_of(&a.sql);
         let class = verbs.class();
 
+        // A `db.…` statement the grammar cannot read is tiered as doing
+        // everything, which is right for authorising it and wrong for the
+        // refusal: "this one writes" sent callers looking for a write in a
+        // `find`. Say why it cannot be read instead, on either tool.
+        if let Some(reason) = unreadable_mongo(&a.sql) {
+            return Err(ErrorData::invalid_params(reason, None));
+        }
+
         match (kind, class) {
             (StatementKind::Read, StmtClass::Read) => {}
             // Checked before the generic refusal because it is the one
@@ -2490,6 +2518,9 @@ impl Huginn {
         let verbs = crate::db::classify::verbs_of(sql);
         if verbs.class() != StmtClass::Read && is_mongo_explain(sql) {
             return Err(AppError::InvalidInput(MONGO_EXPLAIN_HINT.to_string()));
+        }
+        if let Some(reason) = unreadable_mongo(sql) {
+            return Err(AppError::InvalidInput(reason));
         }
         if verbs.class() != StmtClass::Read {
             return Err(AppError::InvalidInput(
@@ -4842,6 +4873,21 @@ mod tests {
         let class = classify_statement("db.users.insertOne({a: 1})");
         assert_eq!(class, StmtClass::DataWrite);
         assert!(data.require_verbs("t-data", needs(class)).is_ok());
+    }
+
+    /// A `db.…` statement the grammar cannot read is refused saying so, with
+    /// the parser's reason — not as a write. `.explain()` keeps its own hint,
+    /// and readable statements and SQL get no such refusal.
+    #[test]
+    fn an_unreadable_mongo_statement_is_refused_as_unreadable_not_as_a_write() {
+        let msg = unreadable_mongo("db.workUnit.find({ code: /^A/ }).toArray()").unwrap();
+        assert!(msg.contains("could not be read"), "{msg}");
+        assert!(msg.contains("not refused for writing"), "{msg}");
+        assert!(!msg.contains("run_write"), "{msg}");
+        assert!(unreadable_mongo("db.t.find({}).explain()").is_none());
+        assert!(unreadable_mongo("db.t.find({a: 1}).sort({a: -1})").is_none());
+        assert!(unreadable_mongo("db.t.deleteOne({a: 1})").is_none());
+        assert!(unreadable_mongo("SELECT 1").is_none());
     }
 
     /// A MongoDB `.explain()` stays refused by `run_query` — the grammar has
