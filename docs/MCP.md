@@ -1049,8 +1049,12 @@ fails the build instead of leaving this guide out of date.
     `SELECT` / `WITH` / `SHOW` / `EXPLAIN` / `PRAGMA` (SQL) or
     `find`/`aggregate`/`countDocuments`/`distinct` (MongoDB), classified with
     the same operation classifier the desktop query editor uses — not a
-    plain-SQL keyword match, so mongosh reads aren't mistaken for writes. Every
-    write tool is refused.
+    plain-SQL keyword match, so mongosh reads aren't mistaken for writes.
+    `VALUES (…)` and Postgres's `TABLE t` are reads too, and a byte-order mark
+    or a comment in front of the statement does not change its tier. A MongoDB
+    statement the grammar cannot read (a regex literal, `.toArray()`, a method
+    it does not have) is refused as *unreadable*, with the parser's reason,
+    rather than as a write. Every write tool is refused.
   - **`data`** — adds row-level DML: `INSERT`/`UPDATE`/`DELETE` through
     `run_write`, plus the `insert_row` / `update_cell` / `delete_rows` /
     `run_writes` tools. No schema changes.

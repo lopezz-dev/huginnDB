@@ -29,6 +29,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     than an answer that ignored it.
   - SQLite refuses `database`; on MongoDB it is accepted alongside `schema`,
     which still names the database there. See `docs/MCP.md`.
+- **MCP connector: a statement is no longer refused as a write when it is not
+  one.** `run_query` answered "this one writes — call `run_write`" for
+  statements that write nothing:
+  - A MongoDB statement the mongosh grammar cannot read (a regex literal,
+    `.toArray()`, `estimatedDocumentCount()`, a date without a time) is
+    tiered as doing everything, the safe answer for authorising it, and was
+    reported as a write. `run_query`, `run_write` and `run_queries` now say
+    it could not be read, with the parser's reason and the shape of a read.
+  - `VALUES (…)` and Postgres's `TABLE t` are reads, in the connector and in
+    the query editor, which now shows their rows instead of a row count.
+  - A byte-order mark in front of a statement hid its first keyword from the
+    classifier. A `SELECT` was refused as a write, and a `DROP` fell to the
+    row-write tier, which a connection set to `data` allows. A BOM is now
+    skipped like whitespace.
+  - The guard that refuses an `UPDATE` or `DELETE` without `WHERE` at every
+    tier did not look past a leading comment, so `-- note` followed by
+    `DELETE FROM t` went through. It now skips comments as the rest of the
+    classifier does.
 
 ### Changed
 
