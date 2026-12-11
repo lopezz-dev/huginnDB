@@ -32,6 +32,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     no una respuesta que lo ignoró.
   - SQLite rechaza `database`; en MongoDB se acepta junto a `schema`, que
     sigue nombrando allí la base. Ver `docs/MCP.md`.
+- **Conector MCP: con la app cerrada, una base de datos nombrada cabe en el
+  presupuesto del conector.** El pool de la propia conexión reservaba todo el
+  presupuesto de `--max-connections` para su servidor, así que la sesión que
+  una llamada abre en otra base nunca cabía, y el rechazo pedía «al menos N»,
+  un número que el pool de la conexión volvía a ocupar entero en el
+  siguiente arranque. La llamada fallaba con N/N fuera cual fuera N.
+  - El pool de la conexión deja ahora sitio para una sesión de base de datos
+    cuando el presupuesto lo permite, igual que la app, y una sesión ociosa en
+    otra base del mismo servidor se cierra para hacer sitio a la siguiente.
+  - El presupuesto por defecto de 2 no da para las dos, y el rechazo lo dice
+    ahora con un número que funciona: `--max-connections 4` para una conexión
+    y una base, o el límite propio de la conexión en HuginnDB cuando es ese
+    el que manda. Solo propone un nombre de tabla cualificado en MySQL y SQL
+    Server, donde sirve para llegar a otra base.
 
 ### Cambiado
 

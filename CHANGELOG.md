@@ -29,6 +29,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     than an answer that ignored it.
   - SQLite refuses `database`; on MongoDB it is accepted alongside `schema`,
     which still names the database there. See `docs/MCP.md`.
+- **MCP connector: with the app closed, a named database fits in the
+  connector's budget.** The connection's own pool reserved the whole
+  `--max-connections` budget for its server, so the session a call opens in
+  another database never fit, and the refusal asked for "at least N" — a
+  number the connection's pool took again in full on the next start, so the
+  call failed at N/N whatever N was.
+  - The connection's pool now leaves room for one database session when the
+    budget can spare it, as the app does, and an idle session in another
+    database on the same server is closed to make room for the next.
+  - The default budget of 2 cannot hold both, and the refusal now says so
+    with a number that works: `--max-connections 4` for one connection and
+    one database, or the connection's own limit in HuginnDB when that is the
+    one that binds. It offers a qualified table name only on MySQL and SQL
+    Server, where one reaches another database.
 
 ### Changed
 
