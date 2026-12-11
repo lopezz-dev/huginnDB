@@ -36,7 +36,7 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 ## Index
 
 <!-- index:start -->
-145 entries: 117 ADRs, 18 gotchas, 10 conventions.
+146 entries: 118 ADRs, 18 gotchas, 10 conventions.
 
 | # | Type | Title | Status | Date |
 | - | ---- | ----- | ------ | ---- |
@@ -185,4 +185,5 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 | 143 | ADR | [A context menu is described as data and drawn by one renderer, which owns its order, headings, colour and width](adr/adr-143-a-context-menu-is-described-as-data-and-drawn-by-one-renderer.md) | accepted | 2026-11-19 |
 | 144 | Convention | ["…" goes on a placeholder, a state in progress or elided text — never on an action](conventions/convention-144-ellipsis-only-on-placeholders-progress-and-elided-text.md) | active | 2026-11-20 |
 | 145 | ADR | [Under a rule that limits relations, a free MongoDB read is judged by the collections it names](adr/adr-145-a-mongo-read-under-a-scoped-rule-is-judged-by-the-collections-it-names.md) | accepted | 2026-12-10 |
+| 146 | ADR | [a pool's route to its server has one owner, and a view holds its parent's route rather than its port](adr/adr-146-a-pools-route-has-one-owner.md) | accepted | 2026-12-11 |
 <!-- index:end -->

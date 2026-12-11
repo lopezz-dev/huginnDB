@@ -85,8 +85,10 @@ async fn setup() -> Option<Setup> {
     let (pool, _tunnel) = crate::db::pool::open_pool(
         &profile,
         &password,
-        None,
-        state.known_hosts.clone(),
+        crate::net::route::RouteSource::Open {
+            ssh_secret: None,
+            known_hosts: state.known_hosts.clone(),
+        },
         Default::default(),
     )
     .await

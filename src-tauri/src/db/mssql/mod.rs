@@ -32,9 +32,8 @@ pub mod explain;
 pub mod schema;
 pub mod values;
 
-use crate::db::ssh::{self, SshTunnelHandle};
 use crate::error::{AppError, AppResult};
-use crate::ssh_known_hosts::SharedKnownHosts;
+use crate::net::route::{self, RouteHandle, RouteSource, RouteSpec};
 use crate::state::{ConnectionProfile, DbPool, MsSqlAuth, MsSqlOptions};
 use futures_util::TryStreamExt;
 use std::sync::Arc;
@@ -1024,18 +1023,18 @@ fn auth_method(opts: &MsSqlOptions, username: &str, password: &str) -> AppResult
     }
 }
 
-/// Open a pool for `profile`, bringing up its SSH tunnel first when configured.
+/// Open a pool for `profile`, reaching its server through the route
+/// [`crate::net::route`] opens for it.
 ///
 /// Mirrors [`crate::db::mongo::open_pool`]'s signature so the connection
 /// lifecycle in `commands::connection` stays uniform across drivers: the
-/// returned [`SshTunnelHandle`] must outlive the pool.
+/// returned [`RouteHandle`] must outlive the pool.
 pub async fn open_pool(
     profile: &ConnectionProfile,
     password: &str,
-    route: crate::db::pool::TunnelRoute,
-    known_hosts: SharedKnownHosts,
+    route: RouteSource,
     limits: crate::db::pool::PoolLimits,
-) -> AppResult<(DbPool, Option<SshTunnelHandle>)> {
+) -> AppResult<(DbPool, Option<RouteHandle>)> {
     // Normalise `HOST\INSTANCE` before anything else looks at either field:
     // the tunnel below is opened against the *host*, so a backslash left in it
     // would be tunnelled to a hostname that cannot resolve.
@@ -1047,7 +1046,8 @@ pub async fn open_pool(
     // does not forward (it is a separate UDP service on 1434). Fail loudly
     // rather than silently connecting to the wrong port — and before opening
     // the tunnel, so the refusal doesn't cost an SSH handshake first.
-    if instance.is_some() && profile.ssh_tunnel.is_some() {
+    let spec = RouteSpec::for_profile(profile);
+    if instance.is_some() && !spec.is_direct() {
         return Err(AppError::InvalidInput(
             "a named SQL Server instance cannot be reached through an SSH tunnel — \
              tunnel the instance's own TCP port and leave the instance name empty"
@@ -1056,21 +1056,10 @@ pub async fn open_pool(
     }
 
     // A blank port means "the default instance's 1433" (see
-    // `ConnectionProfile::effective_port`); resolve it once, before the tunnel
-    // decision, so both branches dial the same number.
-    let remote_port = profile.effective_port();
-    let (host, port, handle) = match (profile.ssh_tunnel.as_ref(), route) {
-        (Some(tunnel), crate::db::pool::TunnelRoute::Dial(ssh_secret)) => {
-            let h = ssh::open_tunnel(tunnel, ssh_secret, &server, remote_port, known_hosts).await?;
-            ("127.0.0.1".to_string(), h.local_port, Some(h))
-        }
-        // A per-database view riding its parent's tunnel: see
-        // `db::pool::open_pool_routed`.
-        (Some(_), crate::db::pool::TunnelRoute::Through(local_port)) => {
-            ("127.0.0.1".to_string(), local_port, None)
-        }
-        (None, _) => (server, remote_port, None),
-    };
+    // `ConnectionProfile::effective_port`); resolve it before the route is
+    // opened, so a tunnel asks for the same port a direct dial would use.
+    let reached = route::open(&spec, route, &server, profile.effective_port()).await?;
+    let (host, port, handle) = (reached.host, reached.port, reached.handle);
 
     let (cfg, reach) = build_config(profile, password, &host, port, instance.as_deref())?;
 

@@ -32,6 +32,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **SSH tunnels: a database view holds its connection's tunnel, not just its
+  port.** A database expanded on a tunnelled connection rides that
+  connection's tunnel, and used to be told only the local port to dial. The
+  view now holds the tunnel itself, so the port it dials can never be one the
+  tunnel has already given up — a port another program could have taken in
+  the meantime. Nothing else changes in how tunnels behave. Underneath, how a
+  connection reaches its server is now decided in one place
+  (`net::route`, ADR #146) instead of separately by each driver, which is
+  what a VPN as a way to connect (issue #373) will build on.
+
 - **Managed policy: free MongoDB reads work under a rule that limits
   collections.** A rule that named some databases or collections took
   free-form queries away entirely, so an AI could only page through a

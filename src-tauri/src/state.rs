@@ -1032,15 +1032,17 @@ pub enum PoolOrigin {
     Bridge,
 }
 
-/// A live database pool plus, optionally, the SSH tunnel that fronts it.
+/// A live database pool plus, optionally, the route that reaches its server.
 ///
-/// Kept together so the tunnel is dropped (and its local listener freed)
-/// exactly when the pool itself is removed from [`ActiveConnections`]. The
-/// `_ssh` handle is owned uniquely by this struct; the pool may still be
-/// cloned out for query workers via [`ActiveConnections::get`].
+/// Kept together so the pool's hold on the route ends exactly when the pool is
+/// removed from [`ActiveConnections`]. The pool may still be cloned out for
+/// query workers via [`ActiveConnections::get`].
 pub struct ActivePool {
     pub pool: DbPool,
-    pub _ssh: Option<crate::db::ssh::SshTunnelHandle>,
+    /// The route this pool dials through (see [`crate::net::route`]); `None`
+    /// when it dials its server directly. A per-database view holds a clone of
+    /// its parent's, so the route stays up until neither is open.
+    pub route: Option<crate::net::route::RouteHandle>,
     /// Background keepalive ping (see [`crate::keepalive`]). `None` for the
     /// synthetic per-database pools opened by `open_database_view`, which
     /// deliberately don't get their own heartbeat.
@@ -1112,7 +1114,7 @@ impl ActivePool {
     pub fn bare(pool: DbPool) -> Self {
         Self {
             pool,
-            _ssh: None,
+            route: None,
             _keepalive: None,
             _endpoint: None,
             last_used: Arc::new(std::sync::atomic::AtomicU64::new(now_millis())),
@@ -1347,18 +1349,16 @@ impl ActiveConnections {
         open
     }
 
-    /// Local port of the SSH tunnel fronting the pool `id`, if it has one.
-    /// What a per-database view dials to ride its parent's tunnel instead of
-    /// opening its own (see `db::pool::TunnelRoute::Through`).
-    pub fn tunnel_port(&self, id: &str) -> Option<u16> {
-        self.inner
-            .get(id)
-            .and_then(|active| active._ssh.as_ref())
-            .map(|tunnel| tunnel.local_port)
+    /// The route the pool `id` dials through, if it has one: what a
+    /// per-database view shares instead of opening its own
+    /// ([`crate::net::route::RouteSource::Share`]), and what the `mongosh`
+    /// terminal points at.
+    pub fn route(&self, id: &str) -> Option<crate::net::route::RouteHandle> {
+        self.inner.get(id).and_then(|active| active.route.clone())
     }
 
-    /// Every id in the map, views first, for the exit sweep: a view rides on
-    /// its parent's SSH tunnel, so it has to close while that tunnel is up.
+    /// Every id in the map, views first, for the exit sweep: a view's pool is
+    /// closed while its parent's is still open, as every other path does.
     pub fn take_all_views_first(&mut self) -> Vec<(String, ActivePool)> {
         let mut all: Vec<(String, ActivePool)> = self.inner.drain().collect();
         all.sort_by_key(|(id, _)| !is_database_view(id));

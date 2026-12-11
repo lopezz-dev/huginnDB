@@ -39,13 +39,14 @@
 //!   (`resolve_mongo_database_view`) and opens nothing, so it takes no grant.
 //! * **Two profiles behind different SSH tunnels** are different endpoints
 //!   even when both name `localhost:5432`, because each tunnel's remote is
-//!   resolved relative to its own SSH host. The tunnel's `(host, port)` is
-//!   therefore part of the key.
+//!   resolved relative to its own SSH host. The route's identity
+//!   ([`crate::net::route::RouteSpec::identity`]) is therefore part of the key.
 //!
 //! Conversely, the username is deliberately **not** part of the key: the
 //! server's limit is global, so two profiles connecting as different users are
 //! still competing for the same pool of slots.
 
+use crate::net::route::{RouteIdentity, RouteSpec};
 use crate::state::{ConnectionProfile, Driver};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -65,9 +66,10 @@ pub struct EndpointKey {
     driver: Driver,
     host: String,
     port: u16,
-    /// `(ssh_host, ssh_port)` when the connection is tunnelled. See the module
-    /// docs for why this disambiguates rather than being noise.
-    tunnel: Option<(String, u16)>,
+    /// The route the pool dials through ([`RouteSpec::identity`]): empty when
+    /// direct, the bastion when tunnelled. See the module docs for why this
+    /// disambiguates rather than being noise.
+    route: RouteIdentity,
 }
 
 impl EndpointKey {
@@ -83,22 +85,14 @@ impl EndpointKey {
             // The port the pool will really dial, so a profile that left the
             // field blank shares a budget with one that spelled 5432 out.
             port: profile.effective_port(),
-            tunnel: profile
-                .ssh_tunnel
-                .as_ref()
-                .map(|t| (normalise_host(&t.host), t.port)),
+            route: RouteSpec::for_profile(profile).identity(),
         })
     }
 
-    /// Human-readable `host:port` (plus the tunnel, when there is one) for the
-    /// pool-usage panel and for the connection-limit error message.
+    /// Human-readable `host:port` (plus the route, when it is not direct) for
+    /// the pool-usage panel and for the connection-limit error message.
     pub fn label(&self) -> String {
-        match &self.tunnel {
-            Some((ssh_host, ssh_port)) => {
-                format!("{}:{} via {ssh_host}:{ssh_port}", self.host, self.port)
-            }
-            None => format!("{}:{}", self.host, self.port),
-        }
+        format!("{}:{}{}", self.host, self.port, self.route)
     }
 }
 

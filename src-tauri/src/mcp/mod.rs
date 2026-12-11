@@ -1689,17 +1689,23 @@ impl Huginn {
         };
         // A view rides its connection's tunnel when that one has one up, as the
         // app's views do: no second SSH handshake per database.
-        let route = match self.state.connections.read().tunnel_port(&profile.id) {
-            Some(port) if id != profile.id => crate::db::pool::TunnelRoute::Through(port),
-            _ => crate::db::pool::TunnelRoute::Dial(ssh_secret),
+        let parent_route = if id != profile.id {
+            self.state.connections.read().route(&profile.id)
+        } else {
+            None
         };
-        let (pool, ssh_handle) =
-            crate::db::pool::open_pool_routed(&profile, &password, route, known_hosts, limits)
-                .await?;
+        let route = match parent_route {
+            Some(parent_route) => crate::net::route::RouteSource::Share(parent_route),
+            None => crate::net::route::RouteSource::Open {
+                ssh_secret,
+                known_hosts,
+            },
+        };
+        let (pool, route) = crate::db::pool::open_pool(&profile, &password, route, limits).await?;
         self.state.connections.write().insert(
             id.to_string(),
             ActivePool {
-                _ssh: ssh_handle,
+                route,
                 _endpoint: grant,
                 dialed: Some(target),
                 ..ActivePool::bare(pool)

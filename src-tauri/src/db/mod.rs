@@ -39,6 +39,8 @@ pub mod mysql;
 pub mod pool;
 pub mod postgres;
 pub mod result_export;
+#[cfg(test)]
+mod route_tests;
 pub mod session;
 pub mod sql;
 pub mod sqlite;

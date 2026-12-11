@@ -4,15 +4,14 @@
 //! via a [`ConnectionProfile`] + password and receive back a typed
 //! [`DbPool`].
 //!
-//! When the profile carries an [`SshTunnel`] config, [`open_pool`] first
-//! brings up the tunnel via [`crate::db::ssh::open_tunnel`] and points the
-//! resulting `sqlx` URL at the local listener instead of the remote host.
-//! The returned [`SshTunnelHandle`] must be kept alive for as long as the
-//! pool — callers normally store it in [`crate::state::ActivePool`]
-//! alongside the pool itself.
+//! How the server is reached is not decided here: [`open_pool`] asks
+//! [`crate::net::route`] where to dial (the server itself, or the local end of
+//! a tunnel) and points the `sqlx` URL there. The returned [`RouteHandle`]
+//! keeps that route up and must live as long as the pool — callers store it
+//! in [`crate::state::ActivePool`] alongside the pool itself.
 
-use crate::db::ssh::{self, SshTunnelHandle};
 use crate::error::{AppError, AppResult};
+use crate::net::route::{self, RouteHandle, RouteSource, RouteSpec};
 use crate::ssh_known_hosts::SharedKnownHosts;
 use crate::state::{ConnectionProfile, DbPool, Driver};
 use sqlx::Connection;
@@ -302,108 +301,42 @@ pub fn build_url(profile: &ConnectionProfile, password: &str, host: &str, port: 
 
 /// Open a fresh pool for `profile`, using `password` for authentication.
 ///
-/// If the profile carries an SSH tunnel configuration, the tunnel is
-/// opened first and the `sqlx` URL is pointed at the local listener.
-/// `ssh_secret` is forwarded to the SSH layer (password or key passphrase).
+/// `route` says how the server is reached: brought up from scratch
+/// ([`RouteSource::Open`]) or riding a route another pool already holds
+/// ([`RouteSource::Share`] — a per-database view on its parent's tunnel, so
+/// expanding a database costs a channel rather than a second SSH handshake and
+/// a second session on the bastion). A profile with no tunnel ignores it.
 ///
-/// The returned [`DbPool`] wraps the underlying driver-specific pool; the
-/// optional [`SshTunnelHandle`] is the owner of the tunnel and must be kept
-/// alive for the pool's lifetime. The caller normally stashes both in
-/// [`crate::state::ActivePool`].
+/// The returned [`RouteHandle`] keeps the route up and must live as long as
+/// the pool; the caller stores it in [`crate::state::ActivePool`]. `None`
+/// means the pool dials its server directly.
 pub async fn open_pool(
     profile: &ConnectionProfile,
     password: &str,
-    ssh_secret: Option<String>,
-    known_hosts: SharedKnownHosts,
+    route: RouteSource,
     limits: PoolLimits,
-) -> AppResult<(DbPool, Option<SshTunnelHandle>)> {
-    open_pool_routed(
-        profile,
-        password,
-        TunnelRoute::Dial(ssh_secret),
-        known_hosts,
-        limits,
-    )
-    .await
-}
-
-/// How a pool for a tunnelled profile reaches its server.
-///
-/// Ignored for a profile with no SSH tunnel.
-pub enum TunnelRoute {
-    /// Bring up a tunnel of the pool's own, authenticating with this secret.
-    /// The returned [`SshTunnelHandle`] owns it.
-    Dial(Option<String>),
-    /// Dial the local port of a tunnel that is already up — a per-database
-    /// view riding its parent connection's tunnel. Nothing is opened and no
-    /// handle is returned; the parent keeps the tunnel alive, and every
-    /// teardown path closes views before their parent for exactly this reason.
-    Through(u16),
-}
-
-/// [`open_pool`] with the tunnel decision made by the caller.
-///
-/// Exists for `open_database_view`. A per-database view used to dial an SSH
-/// tunnel of its own, so every database expanded on a tunnelled connection
-/// cost a full SSH handshake and authentication before its first query, and
-/// held a second session open to the bastion for as long as the view lived.
-/// Its parent's tunnel already reaches the same `host:port`, and each
-/// connection through it gets its own `direct-tcpip` channel, so a view now
-/// goes [`TunnelRoute::Through`] the parent's local port instead.
-pub async fn open_pool_routed(
-    profile: &ConnectionProfile,
-    password: &str,
-    route: TunnelRoute,
-    known_hosts: SharedKnownHosts,
-    limits: PoolLimits,
-) -> AppResult<(DbPool, Option<SshTunnelHandle>)> {
+) -> AppResult<(DbPool, Option<RouteHandle>)> {
     // MongoDB has its own connection model (URI / SRV / tunnel rules) and is
-    // built entirely in the mongo module. Its per-database views reuse the
-    // parent's client and never come through here, so only `Dial` reaches it.
-    if matches!(profile.driver, Driver::Mongo) {
-        let TunnelRoute::Dial(ssh_secret) = route else {
-            return Err(AppError::InvalidInput(
-                "a MongoDB pool cannot share another pool's SSH tunnel".into(),
-            ));
-        };
-        return crate::db::mongo::open_pool(profile, password, ssh_secret, known_hosts, limits)
-            .await;
-    }
-    // SQL Server likewise builds its own client (and its own session pool, since
-    // `tiberius` has none). It *does* tunnel over SSH, so unlike the Mongo arm
-    // this one still goes through `db::ssh` — inside `mssql::open_pool`, which
-    // owns the tunnel-vs-named-instance interaction.
-    if matches!(profile.driver, Driver::MsSql) {
-        return crate::db::mssql::open_pool(profile, password, route, known_hosts, limits).await;
+    // built entirely in the mongo module; SQL Server builds its own client and
+    // session pool, since `tiberius` has neither. Both reach their server
+    // through `net::route` like the arms below.
+    match profile.driver {
+        Driver::Mongo => {
+            return crate::db::mongo::open_pool(profile, password, route, limits).await
+        }
+        Driver::MsSql => {
+            return crate::db::mssql::open_pool(profile, password, route, limits).await
+        }
+        Driver::Postgres | Driver::Mysql | Driver::Sqlite => {}
     }
 
-    // SQLite is a local file; tunnels don't apply. For network drivers,
-    // bring the tunnel up first so we know which local port to target.
-    //
     // `effective_port`, not `profile.port`: a profile saved with a blank port
-    // means "the driver's default", and that has to be resolved before either
-    // branch — the tunnel's *remote* port is as much a real port as the one
-    // the URL names.
-    let remote_port = profile.effective_port();
-    let (host, port, handle): (String, u16, Option<SshTunnelHandle>) = if let (
-        Some(tunnel),
-        false,
-    ) = (
-        profile.ssh_tunnel.as_ref(),
-        matches!(profile.driver, Driver::Sqlite),
-    ) {
-        match route {
-            TunnelRoute::Dial(ssh_secret) => {
-                let h =
-                    ssh::open_tunnel(tunnel, ssh_secret, &profile.host, remote_port, known_hosts)
-                        .await?;
-                ("127.0.0.1".to_string(), h.local_port, Some(h))
-            }
-            TunnelRoute::Through(local_port) => ("127.0.0.1".to_string(), local_port, None),
-        }
-    } else {
-        (profile.host.clone(), remote_port, None)
-    };
+    // means "the driver's default", and that has to be resolved before the
+    // route is opened — a tunnel's *remote* port is as much a real port as the
+    // one the URL names. A SQLite file has no port and a direct route.
+    let spec = RouteSpec::for_profile(profile);
+    let reached = route::open(&spec, route, &profile.host, profile.effective_port()).await?;
+    let (host, port) = (reached.host, reached.port);
 
     let url = build_url(profile, password, &host, port);
     let what = endpoint_label(profile, &host, port);
@@ -425,7 +358,7 @@ pub async fn open_pool_routed(
             DbPool::Sqlite(connect_probed(&url, &what, MAX_CONNECTIONS_SQLITE).await?)
         }
     };
-    Ok((pool, handle))
+    Ok((pool, reached.handle))
 }
 
 /// Apply the shared sizing/lifetime policy to any driver's `PoolOptions`.
@@ -704,14 +637,11 @@ pub async fn smoke_test(
     ssh_secret: Option<String>,
     known_hosts: SharedKnownHosts,
 ) -> AppResult<()> {
-    let (pool, _handle) = open_pool(
-        profile,
-        password,
+    let route = RouteSource::Open {
         ssh_secret,
         known_hosts,
-        PoolLimits::probe(),
-    )
-    .await?;
+    };
+    let (pool, _route) = open_pool(profile, password, route, PoolLimits::probe()).await?;
     // The probe pool is ours alone, so it is closed whether or not the ping
     // succeeded — hence the result is held rather than `?`-ed.
     let result = crate::db::exec::ping(&pool).await;
