@@ -276,7 +276,11 @@ pub fn terminal_open_mongosh(
         Some(pw) => pw,
         None => crate::commands::connection::resolve_password(&profile)?,
     };
-    let tunnel_port = state.connections.read().tunnel_port(&connection_id);
+    let tunnel_port = state
+        .connections
+        .read()
+        .route(&connection_id)
+        .map(|route| route.local_port());
     let uri = terminal::mongosh::launch_uri(&profile, &password, tunnel_port)?;
 
     let mongosh_override = state.prefs.read().terminal.mongosh_path.clone();

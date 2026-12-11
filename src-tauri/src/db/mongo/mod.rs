@@ -32,9 +32,8 @@ pub mod schema;
 pub mod shell;
 pub mod values;
 
-use crate::db::ssh::{self, SshTunnelHandle};
 use crate::error::{AppError, AppResult};
-use crate::ssh_known_hosts::SharedKnownHosts;
+use crate::net::route::{self, RouteHandle, RouteSource, RouteSpec};
 use crate::state::{ConnectionProfile, DbPool, MongoConn};
 use mongodb::event::cmap::CmapEvent;
 use mongodb::event::EventHandler;
@@ -72,15 +71,22 @@ fn wants_compression(hosts: &[ServerAddress], tunnelled: bool) -> bool {
 
 /// Open a MongoDB client for `profile`.
 ///
-/// Returns the same `(DbPool, Option<SshTunnelHandle>)` shape as the SQL
+/// Returns the same `(DbPool, Option<RouteHandle>)` shape as the SQL
 /// [`crate::db::pool::open_pool`] so the connection lifecycle code is uniform.
 pub async fn open_pool(
     profile: &ConnectionProfile,
     password: &str,
-    ssh_secret: Option<String>,
-    known_hosts: SharedKnownHosts,
+    route: RouteSource,
     limits: crate::db::pool::PoolLimits,
-) -> AppResult<(DbPool, Option<SshTunnelHandle>)> {
+) -> AppResult<(DbPool, Option<RouteHandle>)> {
+    // A MongoDB per-database view reuses its parent's client
+    // (`resolve_mongo_database_view`) and never opens a pool, so nothing should
+    // ever ask a MongoDB pool to ride another pool's route.
+    if matches!(route, RouteSource::Share(_)) {
+        return Err(AppError::InvalidInput(
+            "a MongoDB pool cannot share another pool's SSH tunnel".into(),
+        ));
+    }
     // Primary input is the connection string; fall back to assembling one from
     // the discrete fields when it is absent.
     let uri = match profile
@@ -196,11 +202,13 @@ pub async fn open_pool(
         options.credential = Some(cred);
     }
 
-    // SSH tunnel: supported only for a single-host `mongodb://` URI. An SRV URI
-    // resolves to several hosts via DNS, which the single-port tunnel can't
-    // represent; a multi-host seed list has the same problem.
-    let mut handle: Option<SshTunnelHandle> = None;
-    if let Some(tunnel) = profile.ssh_tunnel.as_ref() {
+    // Any route but a direct one forwards a single port, so it is supported
+    // only for a single-host `mongodb://` URI. An SRV URI resolves to several
+    // hosts via DNS, which one forwarded port can't represent; a multi-host
+    // seed list has the same problem.
+    let spec = RouteSpec::for_profile(profile);
+    let mut handle: Option<RouteHandle> = None;
+    if !spec.is_direct() {
         if is_srv {
             return Err(AppError::InvalidInput(
                 "SSH tunnelling is not supported for mongodb+srv:// connections (SRV resolves to \
@@ -223,17 +231,16 @@ pub async fn open_pool(
                 )))
             }
         };
-        let h =
-            ssh::open_tunnel(tunnel, ssh_secret, &remote_host, remote_port, known_hosts).await?;
+        let reached = route::open(&spec, route, &remote_host, remote_port).await?;
         // Point the driver at the local tunnel endpoint and force a direct
         // connection so topology discovery doesn't try to reach the real host.
         options.hosts = vec![ServerAddress::Tcp {
-            host: "127.0.0.1".to_string(),
-            port: Some(h.local_port),
+            host: reached.host,
+            port: Some(reached.port),
         }];
         options.direct_connection = Some(true);
         options.repl_set_name = None;
-        handle = Some(h);
+        handle = reached.handle;
     }
 
     // Wire compression (OP_COMPRESSED). The driver negotiates none unless asked,

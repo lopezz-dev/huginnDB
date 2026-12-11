@@ -55,8 +55,10 @@ async fn state() -> Option<AppState> {
     let (pool, _) = crate::db::mssql::open_pool(
         &profile,
         &password,
-        crate::db::pool::TunnelRoute::Dial(None),
-        Default::default(),
+        crate::net::route::RouteSource::Open {
+            ssh_secret: None,
+            known_hosts: Default::default(),
+        },
         crate::db::pool::PoolLimits::granted(2),
     )
     .await

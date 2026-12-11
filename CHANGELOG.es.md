@@ -35,6 +35,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Cambiado
 
+- **Túneles SSH: una vista de base de datos retiene el túnel de su conexión,
+  no solo su puerto.** Una base de datos expandida en una conexión con túnel
+  viaja por el túnel de esa conexión, y antes solo recibía el puerto local al
+  que conectarse. Ahora la vista retiene el propio túnel, así que el puerto al
+  que se conecta nunca puede ser uno que el túnel ya haya soltado, y que otro
+  programa podría haber ocupado entretanto. Nada más cambia en cómo se
+  comportan los túneles. Por debajo, cómo llega una conexión a su servidor se
+  decide ahora en un único sitio (`net::route`, ADR #146) en vez de en cada
+  driver por separado, que es sobre lo que se construirá la VPN como forma de
+  conectar (issue #373).
+
 - **Política gestionada: las lecturas libres de MongoDB funcionan en una regla
   que limita colecciones.** Una regla que nombraba algunas bases de datos o
   colecciones quitaba del todo las consultas libres: la IA solo podía recorrer

@@ -15,9 +15,10 @@
 //! and fails there — after the bastion has recorded everything these tests
 //! look at.
 
-use crate::db::pool::{open_pool, open_pool_routed, PoolLimits, TunnelRoute};
+use crate::db::pool::{open_pool, PoolLimits};
 use crate::db::ssh::fixture::{bastion_forwarding_to, Seen};
 use crate::error::AppError;
+use crate::net::route::{self, RouteHandle, RouteSource, RouteSpec};
 use crate::state::{
     ActiveConnections, ActivePool, ConnectionProfile, DbPool, Driver, HostKeyPolicy, SshAuth,
     SshTunnel,
@@ -95,6 +96,28 @@ async fn listening(port: u16) -> bool {
         .is_ok()
 }
 
+/// Bring a route up from scratch, as a top-level connection does.
+fn fresh() -> RouteSource {
+    RouteSource::Open {
+        ssh_secret: Some("ssh-pw".into()),
+        known_hosts: Default::default(),
+    }
+}
+
+/// The route a top-level connection to `profile` holds, for a view to share.
+async fn parent_route(profile: &ConnectionProfile) -> RouteHandle {
+    route::open(
+        &RouteSpec::for_profile(profile),
+        fresh(),
+        &profile.host,
+        profile.effective_port(),
+    )
+    .await
+    .unwrap()
+    .handle
+    .expect("a tunnelled profile's route holds a tunnel")
+}
+
 fn dummy_pool() -> DbPool {
     DbPool::Sqlite(
         sqlx::sqlite::SqlitePoolOptions::new()
@@ -112,14 +135,7 @@ async fn a_tunnelled_sql_pool_asks_the_bastion_for_its_own_server() {
         let (bastion, seen) = dead_end_bastion().await;
         let profile = tunnelled(driver, "db.internal", bastion);
 
-        let opened = open_pool(
-            &profile,
-            "pw",
-            Some("ssh-pw".into()),
-            Default::default(),
-            PoolLimits::default(),
-        )
-        .await;
+        let opened = open_pool(&profile, "pw", fresh(), PoolLimits::default()).await;
 
         assert!(
             opened.is_err(),
@@ -144,14 +160,7 @@ async fn a_tunnelled_sql_server_pool_asks_the_bastion_for_its_own_server() {
     let (bastion, seen) = dead_end_bastion().await;
     let profile = tunnelled(Driver::MsSql, "sql.internal", bastion);
 
-    let opened = crate::db::mssql::open_pool(
-        &profile,
-        "pw",
-        TunnelRoute::Dial(Some("ssh-pw".into())),
-        Default::default(),
-        PoolLimits::default(),
-    )
-    .await;
+    let opened = crate::db::mssql::open_pool(&profile, "pw", fresh(), PoolLimits::default()).await;
 
     assert!(opened.is_err());
     assert_eq!(seen.logins.load(Ordering::SeqCst), 1);
@@ -168,26 +177,17 @@ async fn a_view_rides_its_parents_tunnel_without_logging_in_again() {
     for driver in [Driver::Postgres, Driver::Mysql, Driver::MsSql] {
         let (bastion, seen) = dead_end_bastion().await;
         let parent = tunnelled(driver, "db.internal", bastion);
-        let tunnel = crate::db::ssh::open_tunnel(
-            parent.ssh_tunnel.as_ref().unwrap(),
-            Some("ssh-pw".into()),
-            "db.internal",
-            parent.effective_port(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+        let tunnel = parent_route(&parent).await;
         assert_eq!(seen.logins.load(Ordering::SeqCst), 1);
 
         let view = ConnectionProfile {
             database: "other".into(),
             ..parent.clone()
         };
-        let opened = open_pool_routed(
+        let opened = open_pool(
             &view,
             "pw",
-            TunnelRoute::Through(tunnel.local_port),
-            Default::default(),
+            RouteSource::Share(tunnel.clone()),
             PoolLimits::default(),
         )
         .await;
@@ -213,14 +213,7 @@ async fn a_named_sql_server_instance_is_refused_before_any_ssh_login() {
     let (bastion, seen) = dead_end_bastion().await;
     let profile = tunnelled(Driver::MsSql, r"sql.internal\ERP", bastion);
 
-    let opened = crate::db::mssql::open_pool(
-        &profile,
-        "pw",
-        TunnelRoute::Dial(Some("ssh-pw".into())),
-        Default::default(),
-        PoolLimits::default(),
-    )
-    .await;
+    let opened = crate::db::mssql::open_pool(&profile, "pw", fresh(), PoolLimits::default()).await;
 
     assert!(matches!(opened, Err(AppError::InvalidInput(_))));
     assert_eq!(seen.attempts.load(Ordering::SeqCst), 0);
@@ -236,14 +229,7 @@ async fn a_multi_host_mongo_uri_is_refused_before_any_ssh_login() {
         ..tunnelled(Driver::Mongo, "", bastion)
     };
 
-    let opened = open_pool(
-        &profile,
-        "pw",
-        Some("ssh-pw".into()),
-        Default::default(),
-        PoolLimits::default(),
-    )
-    .await;
+    let opened = open_pool(&profile, "pw", fresh(), PoolLimits::default()).await;
 
     assert!(matches!(opened, Err(AppError::InvalidInput(_))));
     assert_eq!(seen.attempts.load(Ordering::SeqCst), 0);
@@ -261,14 +247,7 @@ async fn a_tunnelled_mongo_pool_asks_the_bastion_for_the_host_in_its_uri() {
 
     // The driver connects lazily, so opening may well succeed; what matters
     // is where its first connection went.
-    let opened = open_pool(
-        &profile,
-        "pw",
-        Some("ssh-pw".into()),
-        Default::default(),
-        PoolLimits::default(),
-    )
-    .await;
+    let opened = open_pool(&profile, "pw", fresh(), PoolLimits::default()).await;
 
     assert_eq!(seen.logins.load(Ordering::SeqCst), 1);
     eventually("the driver's first connection through the tunnel", || {
@@ -288,18 +267,19 @@ async fn a_tunnelled_mongo_pool_asks_the_bastion_for_the_host_in_its_uri() {
 async fn a_mongo_pool_never_shares_another_pools_tunnel() {
     let (bastion, seen) = dead_end_bastion().await;
     let profile = tunnelled(Driver::Mongo, "mongo.internal", bastion);
+    let tunnel = parent_route(&profile).await;
+    let attempts = seen.attempts.load(Ordering::SeqCst);
 
-    let opened = open_pool_routed(
+    let opened = open_pool(
         &profile,
         "pw",
-        TunnelRoute::Through(1),
-        Default::default(),
+        RouteSource::Share(tunnel),
         PoolLimits::default(),
     )
     .await;
 
     assert!(matches!(opened, Err(AppError::InvalidInput(_))));
-    assert_eq!(seen.attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(seen.attempts.load(Ordering::SeqCst), attempts);
 }
 
 /// The connection map tells a view, the `mongosh` terminal and the MCP
@@ -308,30 +288,23 @@ async fn a_mongo_pool_never_shares_another_pools_tunnel() {
 #[tokio::test]
 async fn the_connection_map_hands_out_the_parents_tunnel() {
     let (bastion, _seen) = dead_end_bastion().await;
-    let tunnel = crate::db::ssh::open_tunnel(
-        &tunnel_to(bastion),
-        Some("ssh-pw".into()),
-        "db.internal",
-        5432,
-        Default::default(),
-    )
-    .await
-    .unwrap();
-    let port = tunnel.local_port;
+    let tunnel = parent_route(&tunnelled(Driver::Postgres, "db.internal", bastion)).await;
+    let port = tunnel.local_port();
 
     let mut connections = ActiveConnections::default();
     connections.insert(
         "tunnelled".into(),
         ActivePool {
-            _ssh: Some(tunnel),
+            route: Some(tunnel),
             ..ActivePool::bare(dummy_pool())
         },
     );
     connections.insert("direct".into(), ActivePool::bare(dummy_pool()));
 
-    assert_eq!(connections.tunnel_port("tunnelled"), Some(port));
-    assert_eq!(connections.tunnel_port("direct"), None);
-    assert_eq!(connections.tunnel_port("closed"), None);
+    let port_of = |id: &str| connections.route(id).map(|route| route.local_port());
+    assert_eq!(port_of("tunnelled"), Some(port));
+    assert_eq!(port_of("direct"), None);
+    assert_eq!(port_of("closed"), None);
 }
 
 /// The tunnel lives exactly as long as the pool that owns it: removing that
@@ -339,22 +312,14 @@ async fn the_connection_map_hands_out_the_parents_tunnel() {
 #[tokio::test]
 async fn closing_the_owning_pool_closes_its_tunnel() {
     let (bastion, seen) = dead_end_bastion().await;
-    let tunnel = crate::db::ssh::open_tunnel(
-        &tunnel_to(bastion),
-        Some("ssh-pw".into()),
-        "db.internal",
-        5432,
-        Default::default(),
-    )
-    .await
-    .unwrap();
-    let port = tunnel.local_port;
+    let tunnel = parent_route(&tunnelled(Driver::Postgres, "db.internal", bastion)).await;
+    let port = tunnel.local_port();
 
     let mut connections = ActiveConnections::default();
     connections.insert(
         "p".into(),
         ActivePool {
-            _ssh: Some(tunnel),
+            route: Some(tunnel),
             ..ActivePool::bare(dummy_pool())
         },
     );
@@ -363,8 +328,50 @@ async fn closing_the_owning_pool_closes_its_tunnel() {
 
     drop(connections.remove("p"));
 
+    assert_closed(port, &seen).await;
+}
+
+/// The one change of behaviour the single owner brings, on purpose: a view
+/// holds its parent's route, so the port it dials stays the tunnel's for as
+/// long as the view is open. Before, a view was handed the bare port number;
+/// had its parent closed first, the port would have been free for any other
+/// process to bind — and the view would have sent its database credentials to
+/// whoever did. Every teardown path still closes views first; this is what
+/// makes that order a courtesy rather than a requirement.
+#[tokio::test]
+async fn a_view_keeps_its_parents_tunnel_up_until_it_closes_too() {
+    let (bastion, seen) = dead_end_bastion().await;
+    let tunnel = parent_route(&tunnelled(Driver::Postgres, "db.internal", bastion)).await;
+    let port = tunnel.local_port();
+
+    let mut connections = ActiveConnections::default();
+    connections.insert(
+        "p".into(),
+        ActivePool {
+            route: Some(tunnel),
+            ..ActivePool::bare(dummy_pool())
+        },
+    );
+    let view_route = connections.route("p");
+    connections.insert(
+        crate::state::database_view_id("p", "other"),
+        ActivePool {
+            route: view_route,
+            ..ActivePool::bare(dummy_pool())
+        },
+    );
+
+    drop(connections.remove("p"));
+    assert!(listening(port).await, "the view still holds the tunnel");
+    assert_eq!(seen.live.load(Ordering::SeqCst), 1);
+
+    drop(connections.remove(&crate::state::database_view_id("p", "other")));
+    assert_closed(port, &seen).await;
+}
+
+/// The local listener refuses connections and the bastion session has ended.
+async fn assert_closed(port: u16, seen: &Seen) {
     eventually("the local listener to close", || {
-        // `listening` is async; probe synchronously instead.
         std::net::TcpStream::connect(("127.0.0.1", port)).is_err()
     })
     .await;

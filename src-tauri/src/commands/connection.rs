@@ -8,6 +8,7 @@ use crate::db::pool::{
 use crate::error::{AppError, AppResult};
 use crate::keychain;
 use crate::log_bus::{self, LogEntry, LogKind};
+use crate::net::route::RouteSource;
 use crate::ssh_known_hosts;
 use crate::state::{ActivePool, AppState, ConnectionProfile, Driver, PoolOrigin, StartupArgs};
 use crate::store;
@@ -1204,9 +1205,13 @@ pub(crate) async fn connect_inner(
     // Clone the secrets before `open_pool` consumes `ssh`, so we can stash
     // them for child pools (open_database_view) on success.
     let ssh_for_cache = ssh.clone();
-    let opened = open_pool(&profile, &pw, ssh, known_hosts, limits).await;
+    let route = RouteSource::Open {
+        ssh_secret: ssh,
+        known_hosts,
+    };
+    let opened = open_pool(&profile, &pw, route, limits).await;
     match opened {
-        Ok((pool, ssh_handle)) => {
+        Ok((pool, route)) => {
             // Cache the secrets used for this profile, session-only, so a
             // child pool opened for a specific database doesn't re-resolve
             // from the keychain — which fails for a password supplied via the
@@ -1222,8 +1227,8 @@ pub(crate) async fn connect_inner(
             // `db::ssh::open_tunnel`): if the user pinned a port that was
             // unavailable, the tunnel transparently bound an OS-assigned one.
             // Log it so the reassignment isn't invisible inside the GUI.
-            if let (Some(handle), Some(tunnel)) = (&ssh_handle, &profile.ssh_tunnel) {
-                if tunnel.local_port != 0 && handle.local_port != tunnel.local_port {
+            if let (Some(route), Some(tunnel)) = (&route, &profile.ssh_tunnel) {
+                if tunnel.local_port != 0 && route.local_port() != tunnel.local_port {
                     log_connection(
                         app,
                         window_label,
@@ -1231,7 +1236,8 @@ pub(crate) async fn connect_inner(
                         profile.driver,
                         &format!(
                             "connect: local port {} was unavailable; tunnel bound {} instead",
-                            tunnel.local_port, handle.local_port
+                            tunnel.local_port,
+                            route.local_port()
                         ),
                         None,
                         None,
@@ -1260,7 +1266,7 @@ pub(crate) async fn connect_inner(
             state.connections.write().insert(
                 id.clone(),
                 ActivePool {
-                    _ssh: ssh_handle,
+                    route,
                     _keepalive: keepalive,
                     _endpoint: grant,
                     origin,
@@ -1746,16 +1752,19 @@ async fn open_database_view_inner(
     // database, no second session to the bastion. A parent that is not open
     // (a view reopened by the reaper's transparent path after a disconnect
     // elsewhere) still dials its own, as every view used to.
-    let route = match state.connections.read().tunnel_port(parent_id) {
-        Some(port) => crate::db::pool::TunnelRoute::Through(port),
-        None => crate::db::pool::TunnelRoute::Dial(ssh),
+    let route = match state.connections.read().route(parent_id) {
+        Some(parent_route) => RouteSource::Share(parent_route),
+        None => RouteSource::Open {
+            ssh_secret: ssh,
+            known_hosts,
+        },
     };
-    match crate::db::pool::open_pool_routed(&child, &pw, route, known_hosts, limits).await {
-        Ok((pool, ssh_handle)) => {
+    match open_pool(&child, &pw, route, limits).await {
+        Ok((pool, route)) => {
             state.connections.write().insert(
                 child_id.clone(),
                 ActivePool {
-                    _ssh: ssh_handle,
+                    route,
                     _endpoint: grant,
                     ..ActivePool::bare(pool)
                 },

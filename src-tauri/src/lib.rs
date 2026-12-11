@@ -41,6 +41,7 @@ mod log_bus;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod mcp_launcher;
+mod net;
 /// The document a shared origin publishes, as an editable draft. Pure model
 /// only — no disk, no keychain; the I/O lives in `commands::origin_doc`.
 mod origin_doc;
