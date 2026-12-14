@@ -13,8 +13,14 @@
 ; per-user APPDATA installs don't need elevation for this). Force-killing it
 ; here clears the lock; the MCP client just respawns it the next time it
 ; needs the connector, same as if the machine had rebooted.
+;
+; `huginndb-vpn` (the VPN agent, ADR #147) is only ever started by the app and
+; stops when the app closes, but it may still be closing its tunnel when the
+; installer reaches it; the same lock would fail the install. Killing it here
+; ends a session the closed app was no longer using.
 !macro NSIS_HOOK_PREINSTALL
   ExecWait 'taskkill /F /IM huginndb-mcp.exe /T'
+  ExecWait 'taskkill /F /IM huginndb-vpn.exe /T'
 !macroend
 
 ; NSIS_HOOK_POSTINSTALL runs after every install, fresh or update. It hands

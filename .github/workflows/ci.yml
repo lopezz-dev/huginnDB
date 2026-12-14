@@ -66,7 +66,7 @@ jobs:
           components: rustfmt
 
       # `cargo fmt` only parses — it never invokes build.rs, so this job needs
-      # neither the sidecar placeholder below nor the Linux WebKit packages.
+      # neither the Linux WebKit packages nor a compile.
       - name: Check formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
@@ -152,10 +152,10 @@ jobs:
           fi
 
           # The VPN agent reads only its own crate, the protocol crate, the
-          # OpenVPN submodule pin (.gitmodules and the gitlink under vpn-agent/)
-          # and CI itself. Unlike the list below, this one names what CAN reach
+          # OpenVPN submodule pin (.gitmodules and the gitlink under vpn-agent/),
+          # the script that checks its licence texts, and CI itself. Unlike the list below, this one names what CAN reach
           # it: the agent builds nothing else from this repository.
-          if grep -qE '^(src-tauri/vpn-agent/|src-tauri/vpn-protocol/|\.gitmodules$|\.github/)' <<< "$files"; then
+          if grep -qE '^(src-tauri/vpn-agent/|src-tauri/vpn-protocol/|scripts/vpn-agent-licenses\.mjs$|\.gitmodules$|\.github/)' <<< "$files"; then
             echo "vpn=true" >> "$GITHUB_OUTPUT"
           else
             echo "vpn=false" >> "$GITHUB_OUTPUT"
@@ -234,12 +234,6 @@ jobs:
 
       - uses: ./.github/actions/linux-deps
 
-      # CI bundles no installer, so an empty placeholder is all `cargo clippy`
-      # and `cargo test` need; see the action for why one must exist at all.
-      - uses: ./.github/actions/sidecar
-        with:
-          mode: placeholder
-
       # `--features mcp` is not optional here: the connector's write-policy
       # enforcement and its tests live behind that feature, and it is exactly
       # the code an unreviewed change is most dangerous in.
@@ -300,10 +294,12 @@ jobs:
             || '["ubuntu-22.04", "windows-2022"]'
           ) }}
     runs-on: ${{ matrix.platform }}
-    env:
-      # Must match `builtin-baseline` in src-tauri/vpn-agent/vcpkg.json; it is
-      # also part of the cache key, so the two move together.
-      VCPKG_COMMIT: 9eec002df1cd109f8f104cd966a763daf9751489
+    # The one job here that writes: the vcpkg binary cache lives in this
+    # repository's GitHub Packages (ADR #150), and every run that builds a
+    # port the cache lacks uploads it for the next one, a release included.
+    permissions:
+      contents: read
+      packages: write
     steps:
       # The OpenVPN core is a submodule pinned to a release; without it the
       # build script would fetch it itself, but CI says so explicitly.
@@ -317,29 +313,14 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           components: clippy
 
-      # The libraries vcpkg builds (OpenSSL above all) take 5-15 minutes and
-      # change only when the manifest does, so the installed tree itself is
-      # cached: on a hit the build script finds it and never calls vcpkg. Tens
-      # of MB a platform, against the 10 GB budget the `rust` caches share.
-      - name: Restore the C/C++ libraries
-        id: vcpkg-cache
-        uses: actions/cache/restore@v4
+      # The libraries vcpkg builds (OpenSSL above all) take 5-15 minutes from
+      # source; with the binary cache the build script's `vcpkg install`
+      # restores them in under a minute. The same action builds the agent for
+      # the installers in release.yml.
+      - uses: ./.github/actions/vpn-agent
         with:
-          path: src-tauri/vpn-agent/vcpkg_installed
-          key: vcpkg-${{ matrix.platform }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('src-tauri/vpn-agent/vcpkg.json') }}
-
-      - name: Install vcpkg
-        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
-          git -C "$RUNNER_TEMP/vcpkg" checkout --quiet "$VCPKG_COMMIT"
-          if [ "$RUNNER_OS" = Windows ]; then
-            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
-          else
-            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          fi
-          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          mode: setup
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
@@ -356,11 +337,9 @@ jobs:
       - name: Tests
         run: cargo test --manifest-path src-tauri/vpn-agent/Cargo.toml --locked
 
-      # Saved by pushes only, like every cache here, and only when the libraries
-      # were built in this run (the build script installs them during Clippy).
-      - name: Save the C/C++ libraries
-        if: github.event_name == 'push' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: src-tauri/vpn-agent/vcpkg_installed
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      # The installer ships these texts next to the agent; a baseline, submodule
+      # or crate change that alters one must regenerate the committed file.
+      # Windows only: it is the platform that installs every port.
+      - name: Licence texts are up to date
+        if: runner.os == 'Windows'
+        run: node scripts/vpn-agent-licenses.mjs --check

@@ -30,6 +30,9 @@ on:
 
 permissions:
   contents: write
+  # The VPN agent's vcpkg binary cache (ADR #150): read what CI built, and
+  # upload a port this run had to build itself.
+  packages: write
 
 jobs:
   build:
@@ -85,7 +88,10 @@ jobs:
     runs-on: ${{ matrix.platform }}
 
     steps:
+      # The VPN agent compiles the OpenVPN 3 core from its pinned submodule.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       # Fails in seconds instead of after a full release compile. Without the
       # private key tauri-action signs nothing, and an installed HuginnDB
@@ -156,12 +162,35 @@ jobs:
           fi
 
       # Ships inside the installer, next to the main executable; the action
-      # explains the placeholder-then-build order it needs.
+      # explains the staging it needs.
       - name: Build and stage the huginndb-mcp sidecar
         id: sidecar
         uses: ./.github/actions/sidecar
+
+      # The VPN agent (ADR #147), next to the app the same way. Its C/C++
+      # libraries come from the vcpkg binary cache CI fills (ADR #150).
+      - name: Build and stage the huginndb-vpn agent
+        uses: ./.github/actions/vpn-agent
         with:
           mode: build
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # build.rs creates an empty placeholder for any sidecar that is missing,
+      # so a compile never fails for want of one (ADR #150). That makes this
+      # check the only thing standing between a failed staging step and an
+      # installer that ships an empty program.
+      - name: Check the staged sidecars are real
+        shell: bash
+        run: |
+          triple="$(rustc -Vv | sed -n 's/^host: //p')"
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          for name in huginndb-mcp huginndb-vpn; do
+            file="src-tauri/binaries/${name}-${triple}${exe}"
+            if [ ! -s "$file" ]; then
+              echo "::error::$file is missing or empty; the installer would ship a placeholder."
+              exit 1
+            fi
+          done
 
       # Signing and notarisation turn on by adding the secrets, with no change
       # to this file: tauri-action reads these variables from the environment.
