@@ -258,10 +258,16 @@ impl Dialect {
 /// `--` or `/*` inside a string literal before the statement proper would
 /// misfire. Statements never legitimately start with a quoted literal, so
 /// this is good enough for "what kind of statement is this".
+///
+/// A byte-order mark is noise too: `char::is_whitespace` does not count
+/// U+FEFF, and a statement read from a file saved by Windows tools starts
+/// with one. Left in, it hid the first keyword from every classifier: a
+/// `SELECT` was refused as a write, and a `DROP` fell through to the row-write
+/// tier, which a `data` policy allows.
 pub(crate) fn skip_leading_noise(sql: &str) -> &str {
     let mut s = sql;
     loop {
-        let trimmed = s.trim_start();
+        let trimmed = s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         if let Some(rest) = trimmed.strip_prefix("--") {
             match rest.find('\n') {
                 Some(nl) => {
@@ -425,6 +431,9 @@ pub fn mssql_sp_rename(object: &str, new_name: &str, kind: Option<&str>) -> Stri
 ///   columns.
 /// * **A leading `(`**, because `(SELECT …) UNION (SELECT …)` is a perfectly
 ///   ordinary query that no `starts_with("select")` will ever match.
+/// * **`VALUES (…)`** and Postgres's **`TABLE t`**, which are queries in their
+///   own right (`TABLE t` is `SELECT * FROM t`). Matched as whole words, so no
+///   identifier that merely starts with the letters counts.
 pub fn is_read_only(sql: &str) -> bool {
     let head = skip_leading_noise(sql)
         .trim_start_matches(|c: char| c == '(' || c.is_whitespace())
@@ -437,6 +446,19 @@ pub fn is_read_only(sql: &str) -> bool {
         || head.starts_with("describe")
         || head.starts_with("desc ")
         || head == "desc"
+        || starts_with_word(&head, "values")
+        || starts_with_word(&head, "table")
+}
+
+/// Whether `head_lower` begins with `word` followed by a non-identifier
+/// character, or by nothing.
+fn starts_with_word(head_lower: &str, word: &str) -> bool {
+    head_lower.strip_prefix(word).is_some_and(|rest| {
+        !rest
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// Write-capability tier a single SQL statement requires. Drives the MCP
@@ -1068,7 +1090,9 @@ fn verbs_one(sql: &str) -> Verbs {
 #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
 pub fn is_unfiltered_write(sql: &str) -> bool {
     split_statements(sql).into_iter().any(|part| {
-        let head = part.trim_start().to_ascii_lowercase();
+        // Past comments and a BOM, as every other classifier here: with a bare
+        // `trim_start`, `-- note\nDELETE FROM t` slipped past this guard.
+        let head = skip_leading_noise(part).to_ascii_lowercase();
         if !(head.starts_with("update") || head.starts_with("delete")) {
             return false;
         }
@@ -1298,6 +1322,51 @@ mod tests {
         ] {
             assert!(is_read_only(sql), "expected read-only: {sql:?}");
         }
+    }
+
+    /// Reported as writes by `run_query`: a BOM in front of the keyword, and
+    /// two statements that are queries in their own right.
+    #[test]
+    fn a_bom_values_and_table_are_reads() {
+        for sql in [
+            "\u{feff}SELECT 1",
+            "\u{feff}  -- note\nSELECT 1",
+            "VALUES (1), (2)",
+            "values(1)",
+            "TABLE t",
+            "table public.t",
+        ] {
+            assert!(is_read_only(sql), "expected read-only: {sql:?}");
+            assert_eq!(classify(sql), StmtClass::Read, "{sql:?}");
+        }
+        // Whole words only.
+        for sql in ["tablesample t", "values_log"] {
+            assert!(!is_read_only(sql), "expected non-read-only: {sql:?}");
+        }
+    }
+
+    /// The other half of the BOM: it used to hide the keyword from `is_ddl`
+    /// too, so a `DROP` landed on the row-write tier a `data` policy allows.
+    #[test]
+    fn a_bom_does_not_lower_a_statements_tier() {
+        assert_eq!(classify("\u{feff}DROP TABLE t"), StmtClass::Ddl);
+        assert_eq!(
+            classify("\u{feff}DELETE FROM t WHERE id = 1"),
+            StmtClass::DataWrite
+        );
+        assert_eq!(verbs("\u{feff}DELETE FROM t WHERE id = 1"), Verbs::DELETE);
+    }
+
+    #[test]
+    fn a_whole_table_write_behind_a_comment_or_bom_is_still_caught() {
+        for sql in [
+            "-- note\nDELETE FROM t",
+            "/* why */ UPDATE t SET a = 1",
+            "\u{feff}DELETE FROM t",
+        ] {
+            assert!(is_unfiltered_write(sql), "{sql:?}");
+        }
+        assert!(!is_unfiltered_write("-- note\nDELETE FROM t WHERE id = 1"));
     }
 
     #[test]
