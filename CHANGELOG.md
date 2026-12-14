@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **VPN, first piece: the agent that will run a VPN session** (#373). Not
+  visible in the app yet. `huginndb-vpn` is a separate program that runs one
+  OpenVPN session with no network adapter, no administrator rights and no
+  change to the machine's routes, and publishes local ports that lead to
+  servers inside the VPN. Only HuginnDB's own connections will use it; the rest
+  of the machine never sees the VPN.
+  - It signs in with a username and password and a one-time code, asking for
+    the code again when the server wants it after a reconnection, and resolves
+    host names through the DNS servers the VPN provides.
+  - The profile and every secret reach it over a private pipe, never on its
+    command line or in its environment, and its log never carries them.
+  - Contributors who work on it need vcpkg and a C++ compiler; building the
+    app does not (see CONTRIBUTING). Its third-party code, the OpenVPN 3 core
+    under MPL-2.0 among it, is listed in
+    `src-tauri/vpn-agent/THIRD_PARTY.md`. Design: ADR #147.
+
 ### Fixed
 
 - **MCP connector: a database named on a SQL connection is reached, not
@@ -29,6 +47,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     than an answer that ignored it.
   - SQLite refuses `database`; on MongoDB it is accepted alongside `schema`,
     which still names the database there. See `docs/MCP.md`.
+- **MCP connector: with the app closed, a named database fits in the
+  connector's budget.** The connection's own pool reserved the whole
+  `--max-connections` budget for its server, so the session a call opens in
+  another database never fit, and the refusal asked for "at least N" — a
+  number the connection's pool took again in full on the next start, so the
+  call failed at N/N whatever N was.
+  - The connection's pool now leaves room for one database session when the
+    budget can spare it, as the app does, and an idle session in another
+    database on the same server is closed to make room for the next.
+  - The default budget of 2 cannot hold both, and the refusal now says so
+    with a number that works: `--max-connections 4` for one connection and
+    one database, or the connection's own limit in HuginnDB when that is the
+    one that binds. It offers a qualified table name only on MySQL and SQL
+    Server, where one reaches another database.
 - **MCP connector: a statement is no longer refused as a write when it is not
   one.** `run_query` answered "this one writes — call `run_write`" for
   statements that write nothing:

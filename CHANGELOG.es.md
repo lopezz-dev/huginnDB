@@ -8,6 +8,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ## [Sin publicar]
 
+### Añadido
+
+- **VPN, primera pieza: el agente que ejecutará una sesión VPN** (#373). Aún
+  no se ve en la aplicación. `huginndb-vpn` es un programa aparte que ejecuta
+  una sesión OpenVPN sin adaptador de red, sin permisos de administrador y sin
+  tocar las rutas del equipo, y publica puertos locales que llevan a
+  servidores dentro de la VPN. Solo la usarán las conexiones de HuginnDB; el
+  resto del equipo nunca ve la VPN.
+  - Inicia sesión con usuario y contraseña y un código de un solo uso, vuelve
+    a pedir el código cuando el servidor lo exige tras una reconexión, y
+    resuelve nombres de host con los servidores DNS que da la VPN.
+  - El perfil y todos los secretos le llegan por una tubería privada, nunca en
+    su línea de órdenes ni en su entorno, y su registro nunca los contiene.
+  - Quien trabaje en él necesita vcpkg y un compilador de C++; compilar la
+    aplicación no (ver CONTRIBUTING). Su código de terceros, entre él el
+    núcleo de OpenVPN 3 bajo MPL-2.0, está en
+    `src-tauri/vpn-agent/THIRD_PARTY.md`. Diseño: ADR #147.
+
 ### Corregido
 
 - **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en
@@ -32,6 +50,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     no una respuesta que lo ignoró.
   - SQLite rechaza `database`; en MongoDB se acepta junto a `schema`, que
     sigue nombrando allí la base. Ver `docs/MCP.md`.
+- **Conector MCP: con la app cerrada, una base de datos nombrada cabe en el
+  presupuesto del conector.** El pool de la propia conexión reservaba todo el
+  presupuesto de `--max-connections` para su servidor, así que la sesión que
+  una llamada abre en otra base nunca cabía, y el rechazo pedía «al menos N»,
+  un número que el pool de la conexión volvía a ocupar entero en el
+  siguiente arranque. La llamada fallaba con N/N fuera cual fuera N.
+  - El pool de la conexión deja ahora sitio para una sesión de base de datos
+    cuando el presupuesto lo permite, igual que la app, y una sesión ociosa en
+    otra base del mismo servidor se cierra para hacer sitio a la siguiente.
+  - El presupuesto por defecto de 2 no da para las dos, y el rechazo lo dice
+    ahora con un número que funciona: `--max-connections 4` para una conexión
+    y una base, o el límite propio de la conexión en HuginnDB cuando es ese
+    el que manda. Solo propone un nombre de tabla cualificado en MySQL y SQL
+    Server, donde sirve para llegar a otra base.
 - **Conector MCP: una sentencia ya no se rechaza como escritura cuando no lo
   es.** `run_query` respondía «this one writes — call `run_write`» ante
   sentencias que no escriben nada:

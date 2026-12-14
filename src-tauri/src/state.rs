@@ -1248,6 +1248,17 @@ impl ActiveConnections {
         views.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
+    /// How many top-level pools (not views) draw on `key`'s budget — what an
+    /// exhausted-budget message needs to quote a budget that would fit
+    /// ([`crate::db::pool::budget_for_views`]).
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn top_level_on_endpoint(&self, key: &crate::db::endpoint::EndpointKey) -> u32 {
+        self.inner
+            .iter()
+            .filter(|(id, active)| !is_database_view(id) && active.endpoint_key() == Some(key))
+            .count() as u32
+    }
+
     /// Every top-level pool the **bridge** opened that has been idle for at
     /// least `ttl_millis`.
     ///
