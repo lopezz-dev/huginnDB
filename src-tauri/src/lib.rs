@@ -368,6 +368,19 @@ pub fn run() {
                 // runs again on unlock (`app_lock::announce`).
                 credentials::migrate_embedded_passwords(&app.state::<AppState>().profiles);
             }
+            // The VPN sessions: only the app has them, so only the app sets
+            // the slot; the MCP connector on its own refuses a route through a
+            // VPN (ADR #149).
+            {
+                use tauri::Manager;
+                let registry = vpn::registry::VpnRegistry::new(
+                    Box::new(vpn::agent::ProcessLauncher),
+                    Box::new(vpn::StoredProfiles),
+                    std::sync::Arc::new(commands::vpn::TauriNotifier(app.handle().clone())),
+                    tauri::async_runtime::handle().inner().clone(),
+                );
+                let _ = app.state::<AppState>().vpn.set(registry);
+            }
             app_lock::spawn_idle_watcher(app.handle().clone());
             // And it locks with the operating system's session (ADR #119).
             session_watch::spawn(app.handle().clone());
@@ -611,6 +624,9 @@ pub fn run() {
             commands::vpn::delete_vpn_profile,
             commands::vpn::set_vpn_credentials,
             commands::vpn::forget_vpn_password,
+            commands::vpn::vpn_status,
+            commands::vpn::answer_vpn_challenge,
+            commands::vpn::stop_vpn,
             commands::origin_doc::probe_origin_writable,
             commands::origin_doc::open_origin_document,
             commands::origin_doc::list_publishable_environments,

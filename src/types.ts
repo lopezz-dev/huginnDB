@@ -91,6 +91,9 @@ export interface ConnectionProfile {
   username: string;
   ssl: boolean;
   ssh_tunnel?: SshTunnel | null;
+  /** Name of the VPN profile the connection goes through (ADR #149). Not
+   *  combined with `ssh_tunnel` yet; the backend refuses both at save. */
+  vpn?: string | null;
   /** Raw connection URI — the primary connection input for MongoDB
    *  (`mongodb://…` / `mongodb+srv://…`). When set it takes precedence over the
    *  discrete host/port/database fields. `null`/absent for the SQL drivers. */

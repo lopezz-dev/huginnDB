@@ -41,6 +41,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   - El nombre de un perfil es único en el equipo. Una conexión nombrará la VPN
     por la que pasa, y un origen compartido lleva solo ese nombre: cada equipo
     importa su propio perfil y sus credenciales.
+- **VPN, tercera pieza: las conexiones pasan por la VPN** (#373). Aún no se
+  ve en la aplicación: las pantallas para elegir una VPN y escribir el código
+  de un solo uso llegan después, y el instalador todavía no incluye el agente.
+  Una conexión que nombra una VPN arranca su agente al conectar por primera
+  vez y pasa por él.
+  - Todas las conexiones por la misma VPN comparten una sesión, así que el
+    código de un solo uso se pide una vez, no una por conexión o base de
+    datos.
+  - Una VPN que nadie usa sigue activa dos minutos, para que reconectar o
+    abrir otra base de datos poco después no pida un código nuevo, y luego se
+    cierra.
+  - Una conexión aún no puede usar a la vez una VPN y un túnel SSH; guardarla
+    así se rechaza con el motivo.
+  - El conector MCP por sí solo no levanta una VPN: pide abrir la aplicación,
+    y con la aplicación abierta y el puente activo usa su sesión. Diseño:
+    ADR #149.
 
 ### Corregido
 

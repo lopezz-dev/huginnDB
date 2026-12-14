@@ -88,6 +88,7 @@ async fn setup() -> Option<Setup> {
         crate::net::route::RouteSource::Open {
             ssh_secret: None,
             known_hosts: state.known_hosts.clone(),
+            vpn: None,
         },
         Default::default(),
     )

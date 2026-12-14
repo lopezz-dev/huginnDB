@@ -38,6 +38,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A profile's name is unique on the machine. A connection will name the VPN
     it goes through, and a shared origin carries only that name: each machine
     imports its own profile and credentials.
+- **VPN, third piece: connections go through the VPN** (#373). Not visible in
+  the app yet: the screens to choose a VPN and type the one-time code come
+  next, and the installer does not ship the agent yet. A connection that names
+  a VPN starts its agent on the first connect and goes through it.
+  - Every connection through the same VPN shares one session, so the
+    one-time code is asked once, not once per connection or database.
+  - A VPN nobody uses stays up for two minutes, so reconnecting or opening
+    another database a moment later does not ask for a new code, and is then
+    closed.
+  - A connection cannot use a VPN and an SSH tunnel at the same time yet;
+    saving one is refused with the reason.
+  - The MCP connector on its own does not bring a VPN up: it says to open the
+    app, and with the app open and the bridge on it uses the app's session.
+    Design: ADR #149.
 
 ### Fixed
 

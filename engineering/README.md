@@ -36,7 +36,7 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 ## Index
 
 <!-- index:start -->
-148 entries: 120 ADRs, 18 gotchas, 10 conventions.
+149 entries: 121 ADRs, 18 gotchas, 10 conventions.
 
 | # | Type | Title | Status | Date |
 | - | ---- | ----- | ------ | ---- |
@@ -188,4 +188,5 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 | 146 | ADR | [a pool's route to its server has one owner, and a view holds its parent's route rather than its port](adr/adr-146-a-pools-route-has-one-owner.md) | accepted | 2026-12-11 |
 | 147 | ADR | [a VPN runs in a helper process that embeds the OpenVPN 3 core and publishes local forwards, with no system adapter](adr/adr-147-a-vpn-runs-in-a-helper-process-with-no-system-adapter.md) | accepted | 2026-12-11 |
 | 148 | ADR | [a VPN profile is imported whole, with the files it names inlined, and sealed on disk under a key of its own in the keychain](adr/adr-148-vpn-profiles-sealed-per-profile-with-their-files-inlined.md) | accepted | 2026-12-14 |
+| 149 | ADR | [one VPN agent per profile, shared by every connection through it, kept up for a grace period, and only in the app](adr/adr-149-one-vpn-agent-per-profile-shared-by-connections-with-a-grace-period.md) | accepted | 2026-12-14 |
 <!-- index:end -->

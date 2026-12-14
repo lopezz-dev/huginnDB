@@ -101,6 +101,7 @@ fn fresh() -> RouteSource {
     RouteSource::Open {
         ssh_secret: Some("ssh-pw".into()),
         known_hosts: Default::default(),
+        vpn: None,
     }
 }
 

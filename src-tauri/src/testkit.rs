@@ -32,6 +32,7 @@ pub fn profile(id: &str) -> ConnectionProfile {
         username: "u".into(),
         ssl: false,
         ssh_tunnel: None,
+        vpn: None,
         connection_string: None,
         auth_source: None,
         mssql: None,
