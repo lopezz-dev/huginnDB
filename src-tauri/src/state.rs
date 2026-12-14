@@ -412,6 +412,12 @@ pub struct ConnectionProfile {
     /// tunnel to).
     #[serde(default)]
     pub ssh_tunnel: Option<SshTunnel>,
+    /// The name of the VPN profile the connection goes through
+    /// (`crate::vpn`, ADR #149). A name and not an id: it is what a shared
+    /// origin carries, and each machine imports its own profile under it.
+    /// Not combined with `ssh_tunnel` yet (`net::route::RouteSpec::check`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vpn: Option<String>,
     /// Raw connection URI, used by MongoDB as the primary connection input.
     /// When set (`mongodb://…` / `mongodb+srv://…`) it is passed verbatim to
     /// the driver and takes precedence over the discrete host/port/database
@@ -807,6 +813,7 @@ impl ConnectionProfile {
             self.username,
             self.ssl,
             self.ssh_tunnel,
+            self.vpn,
             self.connection_string,
             self.auth_source,
             self.mssql,
@@ -1534,6 +1541,10 @@ pub struct AppState {
     /// swapped, never read concurrently under load; dropping the handle is what
     /// stops the listener and removes the discovery file.
     pub mcp_bridge: parking_lot::Mutex<Option<crate::bridge::server::BridgeHandle>>,
+    /// The VPN sessions (ADR #149). Set once by the desktop app at startup;
+    /// never in the MCP connector, whose routes through a VPN are refused
+    /// (`net::route::RouteSource::Open::vpn`).
+    pub vpn: std::sync::OnceLock<Arc<crate::vpn::registry::VpnRegistry>>,
     /// Persisted profiles loaded from disk.
     pub profiles: Arc<RwLock<Vec<ConnectionProfile>>>,
     /// User-tunable preferences loaded from `prefs.json`.
@@ -1730,6 +1741,7 @@ impl AppState {
             session_secrets: Arc::new(RwLock::new(HashMap::new())),
             endpoints: Arc::new(crate::db::endpoint::EndpointRegistry::default()),
             mcp_bridge: parking_lot::Mutex::new(None),
+            vpn: std::sync::OnceLock::new(),
             profiles: Arc::new(RwLock::new(profiles)),
             prefs: Arc::new(RwLock::new(prefs)),
             tab_state: Arc::new(RwLock::new(tab_state)),

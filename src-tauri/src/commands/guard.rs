@@ -547,6 +547,9 @@ pub(crate) const HUMAN_POLICY: &[(&str, &str)] = &[
     ("vpn::delete_vpn_profile", "none"),
     ("vpn::set_vpn_credentials", "none"),
     ("vpn::forget_vpn_password", "none"),
+    ("vpn::vpn_status", "none"),
+    ("vpn::answer_vpn_challenge", "none"),
+    ("vpn::stop_vpn", "none"),
 ];
 
 #[cfg(test)]

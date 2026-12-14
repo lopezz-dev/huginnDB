@@ -6,13 +6,47 @@
 //! * [`store`] keeps the profiles, each sealed under a key of its own in the
 //!   keychain.
 //!
-//! The session itself runs in the `huginndb-vpn` agent; starting it and
-//! routing connections through it come next, on top of [`store::VpnStore::unseal`].
+//! * [`registry`] keeps one session per VPN up while connections use it, and
+//!   hands each a local port (ADR #149).
+//! * [`agent`] starts the `huginndb-vpn` process a session runs in.
 
+pub mod agent;
 pub mod ovpn;
+pub mod registry;
 pub mod store;
 
-use crate::error::AppResult;
+#[cfg(test)]
+mod live_tests;
+
+use crate::error::{AppError, AppResult};
+use huginndb_vpn_protocol::{Secret, Start, UserPass, PROTOCOL_VERSION};
+
+/// The registry's [`registry::Profiles`]: the store on disk and the keychain.
+pub struct StoredProfiles;
+
+impl registry::Profiles for StoredProfiles {
+    fn start(&self, name: &str) -> AppResult<Start> {
+        with_store(|store| {
+            let profile = store.find_by_name(name)?;
+            let unsealed = store.unseal(&profile.id)?;
+            if profile.needs_user_pass && unsealed.user_pass.is_none() {
+                return Err(AppError::Vpn(format!(
+                    "the VPN \"{}\" signs in with a username and password, and none is saved \
+                     for it on this machine",
+                    profile.name
+                )));
+            }
+            Ok(Start {
+                version: PROTOCOL_VERSION,
+                ovpn: Secret::new(unsealed.ovpn.as_str()),
+                user_pass: unsealed.user_pass.map(|(username, password)| UserPass {
+                    username,
+                    password: Secret::new(password.as_str()),
+                }),
+            })
+        })
+    }
+}
 
 /// Where a profile's key and password are kept. The app passes
 /// [`Keychain`]; tests pass a map.

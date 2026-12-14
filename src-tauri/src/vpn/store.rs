@@ -74,13 +74,6 @@ struct VpnFile {
 }
 
 /// A profile opened for a session.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by the agent launcher, the next VPN PR (#373)"
-    )
-)]
 pub struct Unsealed {
     pub ovpn: Zeroizing<String>,
     /// The username and the stored password, when the profile signs in with
@@ -124,6 +117,24 @@ impl<'a> VpnStore<'a> {
             .into_iter()
             .find(|p| p.id == id)
             .ok_or_else(|| AppError::NotFound(format!("VPN profile {id}")))
+    }
+
+    /// The profile a connection names, compared as names are kept unique:
+    /// trimmed, without case. A connection from a shared origin names a VPN
+    /// each machine imports itself, so "not found" says so.
+    pub fn find_by_name(&self, name: &str) -> AppResult<VpnProfile> {
+        let key = name_key(name);
+        self.load()?
+            .profiles
+            .into_iter()
+            .find(|p| name_key(&p.name) == key)
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "the VPN \"{}\" is not imported on this machine; import its profile under \
+                     that name",
+                    name.trim()
+                ))
+            })
     }
 
     /// Whether a password is stored for the profile.
@@ -239,13 +250,6 @@ impl<'a> VpnStore<'a> {
     }
 
     /// The profile's text and credentials, for one session.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "called by the agent launcher, the next VPN PR (#373)"
-        )
-    )]
     pub fn unseal(&self, id: &str) -> AppResult<Unsealed> {
         let profile = self.get(id)?;
         let encoded = self
@@ -335,6 +339,11 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 
 /// `name` trimmed, if it is usable and no other profile (`except` aside)
 /// already has it.
+/// What makes two names the same profile: trimmed, without case.
+pub fn name_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
 fn valid_name(name: &str, profiles: &[VpnProfile], except: Option<&str>) -> AppResult<String> {
     let name = name.trim();
     if name.is_empty() {
@@ -347,7 +356,7 @@ fn valid_name(name: &str, profiles: &[VpnProfile], except: Option<&str>) -> AppR
     }
     if profiles
         .iter()
-        .any(|p| Some(p.id.as_str()) != except && p.name.to_lowercase() == name.to_lowercase())
+        .any(|p| Some(p.id.as_str()) != except && name_key(&p.name) == name_key(name))
     {
         return Err(AppError::InvalidInput(format!(
             "there is already a VPN profile named \"{name}\""

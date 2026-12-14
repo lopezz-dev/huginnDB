@@ -1874,6 +1874,9 @@ impl Huginn {
             None => crate::net::route::RouteSource::Open {
                 ssh_secret,
                 known_hosts,
+                // The connector on its own never brings a VPN up: with the app
+                // open, the bridge runs this in the app instead (ADR #149).
+                vpn: None,
             },
         };
         let (pool, route) = crate::db::pool::open_pool(&profile, &password, route, limits).await?;

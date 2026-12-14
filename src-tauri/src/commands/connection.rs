@@ -351,6 +351,14 @@ pub fn save_profile(
     if profile.id.is_empty() {
         profile.id = Uuid::new_v4().to_string();
     }
+    profile.vpn = profile
+        .vpn
+        .take()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty());
+    // A route this version cannot take is refused when it is set up, not at
+    // every connect.
+    crate::net::route::RouteSpec::for_profile(&profile).check()?;
     // A person's own database user is set by its own command, never by the
     // form — which does not carry it — so a save keeps what is stored.
     if profile.personal_username.is_none() {
@@ -982,7 +990,7 @@ pub async fn test_connection(
         None,
         None,
     );
-    match smoke_test(&profile, &pw, ssh, known_hosts).await {
+    match smoke_test(&profile, &pw, ssh, known_hosts, state.vpn.get().cloned()).await {
         Ok(()) => {
             log_connection(
                 &app,
@@ -1208,6 +1216,7 @@ pub(crate) async fn connect_inner(
     let route = RouteSource::Open {
         ssh_secret: ssh,
         known_hosts,
+        vpn: state.vpn.get().cloned(),
     };
     let opened = open_pool(&profile, &pw, route, limits).await;
     match opened {
@@ -1757,6 +1766,7 @@ async fn open_database_view_inner(
         None => RouteSource::Open {
             ssh_secret: ssh,
             known_hosts,
+            vpn: state.vpn.get().cloned(),
         },
     };
     match open_pool(&child, &pw, route, limits).await {

@@ -1,5 +1,7 @@
 //! The VPN profiles this machine has imported (issue #373, ADR #147): list,
-//! import, rename, delete, and the credentials a profile signs in with.
+//! import, rename, delete, and the credentials a profile signs in with; and
+//! the sessions running from them (ADR #149): their state, the one-time code
+//! a server asks for, and stopping one.
 //!
 //! None of them touches a database, so `guard::HUMAN_POLICY` classifies them
 //! as `none`; a connection that goes through a VPN is bound by the policy
@@ -12,11 +14,15 @@
 //! summary [`VpnProfileInfo`] carries.
 
 use crate::error::{AppError, AppResult};
+use crate::state::AppState;
 use crate::vpn::ovpn::{self, Challenge};
+use crate::vpn::registry::{Notifier, VpnSessionInfo};
 use crate::vpn::store::VpnProfile;
 use crate::vpn::with_store;
+use huginndb_vpn_protocol::Level;
 use serde::Serialize;
 use std::path::Path;
+use tauri::State;
 
 /// What the interface shows of a profile.
 #[derive(Debug, Serialize)]
@@ -129,4 +135,56 @@ fn read_bounded(path: &Path) -> AppResult<Vec<u8>> {
         )));
     }
     Ok(bytes)
+}
+
+/// The event a session's state rides on: a [`VpnSessionInfo`] each time it
+/// changes, including `needsResponse` when the server asks for a one-time
+/// code, which the interface answers with [`answer_vpn_challenge`].
+pub const VPN_STATE_EVENT: &str = "huginndb://vpn-state";
+
+/// The registry's [`Notifier`]: every window hears a session's state, and its
+/// diagnostics go to the app's log.
+pub struct TauriNotifier(pub tauri::AppHandle);
+
+impl Notifier for TauriNotifier {
+    fn state(&self, info: &VpnSessionInfo) {
+        use tauri::Emitter;
+        let _ = self.0.emit(VPN_STATE_EVENT, info);
+    }
+    fn log(&self, name: &str, level: Level, text: &str) {
+        eprintln!("[vpn {name}] {level:?}: {text}");
+    }
+}
+
+fn registry(state: &AppState) -> AppResult<&std::sync::Arc<crate::vpn::registry::VpnRegistry>> {
+    state
+        .vpn
+        .get()
+        .ok_or_else(|| AppError::Vpn("VPN sessions are not available in this process".into()))
+}
+
+/// The VPN sessions that are up or on their way, for a window that opens
+/// after they started.
+#[tauri::command]
+pub fn vpn_status(state: State<'_, AppState>) -> AppResult<Vec<VpnSessionInfo>> {
+    Ok(registry(&state)?.status())
+}
+
+/// The one-time code (or other answer) the VPN `name` asked for with
+/// `challenge_id`. A stale id is refused by the agent, not here.
+#[tauri::command]
+pub fn answer_vpn_challenge(
+    state: State<'_, AppState>,
+    name: String,
+    challenge_id: u32,
+    response: String,
+) -> AppResult<()> {
+    registry(&state)?.answer(&name, challenge_id, response)
+}
+
+/// Stops the VPN `name`. Also how a person declines a one-time code: the
+/// connection waiting on it fails with "was stopped".
+#[tauri::command]
+pub fn stop_vpn(state: State<'_, AppState>, name: String) -> AppResult<()> {
+    registry(&state)?.stop(&name)
 }

@@ -237,6 +237,7 @@ async fn mssql_pool() -> Option<crate::db::mssql::MsSqlPool> {
         crate::net::route::RouteSource::Open {
             ssh_secret: None,
             known_hosts: Default::default(),
+            vpn: None,
         },
         crate::db::pool::PoolLimits::granted(2),
     )

@@ -652,16 +652,20 @@ pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 ///
 /// The pool is closed explicitly (rather than left to `Drop`) and any
 /// associated SSH tunnel torn down, so the test leaves nothing behind — see
-/// [`close_pool`].
+/// [`close_pool`]. A VPN it went through is the exception: it stays up for
+/// the registry's grace period, so connecting right after does not ask for
+/// a one-time code again.
 pub async fn smoke_test(
     profile: &ConnectionProfile,
     password: &str,
     ssh_secret: Option<String>,
     known_hosts: SharedKnownHosts,
+    vpn: Option<std::sync::Arc<crate::vpn::registry::VpnRegistry>>,
 ) -> AppResult<()> {
     let route = RouteSource::Open {
         ssh_secret,
         known_hosts,
+        vpn,
     };
     let (pool, _route) = open_pool(profile, password, route, PoolLimits::probe()).await?;
     // The probe pool is ours alone, so it is closed whether or not the ping

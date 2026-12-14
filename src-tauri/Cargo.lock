@@ -2846,6 +2846,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures-util",
+ "huginndb-vpn-protocol",
  "keyring",
  "mongodb",
  "parking_lot",
