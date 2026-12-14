@@ -12,12 +12,7 @@
 //! so a slot or a secrets blob pasted in from another vault fails to open
 //! instead of opening something else. See ADR #118.
 
-use aes_gcm::{
-    aead::{Aead, KeyInit, Payload},
-    Aes256Gcm, Key as AesKey, Nonce,
-};
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use rand::{rngs::OsRng, RngCore};
+use crate::crypto::random;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::{Zeroize, Zeroizing};
@@ -134,15 +129,8 @@ pub enum OpenError {
     NoSlot,
 }
 
-fn random<const N: usize>() -> [u8; N] {
-    let mut out = [0u8; N];
-    OsRng.fill_bytes(&mut out);
-    out
-}
-
 fn decode(field: &str, value: &str) -> AppResult<Vec<u8>> {
-    B64.decode(value)
-        .map_err(|e| AppError::Vault(format!("vault.json: {field} is not base64: {e}")))
+    crate::crypto::decode(field, value).map_err(|e| AppError::Vault(format!("vault.json: {e}")))
 }
 
 fn secrets_aad(id: &str) -> Vec<u8> {
@@ -153,18 +141,10 @@ fn slot_aad(id: &str, kind: &str) -> Vec<u8> {
     format!("huginndb-vault/v{VERSION}/{id}/slot/{kind}").into_bytes()
 }
 
+// The cipher is crate::crypto's, shared with the VPN profile store; these
+// keep the vault's own error wording.
 fn seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> AppResult<(String, String)> {
-    let nonce = random::<12>();
-    let ciphertext = Aes256Gcm::new(AesKey::<Aes256Gcm>::from_slice(key))
-        .encrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: plaintext,
-                aad,
-            },
-        )
-        .map_err(|_| AppError::Vault("encryption failed".into()))?;
-    Ok((B64.encode(nonce), B64.encode(ciphertext)))
+    crate::crypto::seal(key, aad, plaintext).map_err(AppError::Vault)
 }
 
 /// `None` when the tag does not verify.
@@ -174,23 +154,8 @@ fn open(
     nonce: &str,
     ciphertext: &str,
 ) -> AppResult<Option<Zeroizing<Vec<u8>>>> {
-    let nonce = decode("nonce", nonce)?;
-    if nonce.len() != 12 {
-        return Err(AppError::Vault(
-            "vault.json: a nonce is not 12 bytes".into(),
-        ));
-    }
-    let ciphertext = decode("ciphertext", ciphertext)?;
-    Ok(Aes256Gcm::new(AesKey::<Aes256Gcm>::from_slice(key))
-        .decrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &ciphertext,
-                aad,
-            },
-        )
-        .ok()
-        .map(Zeroizing::new))
+    crate::crypto::open(key, aad, nonce, ciphertext)
+        .map_err(|e| AppError::Vault(format!("vault.json: {e}")))
 }
 
 /// Argon2id over `password`, into a key-encryption key.
@@ -211,7 +176,7 @@ fn password_slot(id: &str, key: &[u8; 32], password: &str, kdf: KdfParams) -> Ap
     let (nonce, wrapped_key) = seal(&kek, &slot_aad(id, "password"), key)?;
     Ok(Slot::Password {
         kdf,
-        salt: B64.encode(salt),
+        salt: crate::crypto::encode(&salt),
         nonce,
         wrapped_key,
     })

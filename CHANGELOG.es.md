@@ -25,6 +25,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     aplicación no (ver CONTRIBUTING). Su código de terceros, entre él el
     núcleo de OpenVPN 3 bajo MPL-2.0, está en
     `src-tauri/vpn-agent/THIRD_PARTY.md`. Diseño: ADR #147.
+- **VPN, segunda pieza: dónde se guardan los perfiles importados** (#373).
+  Aún no se ve en la aplicación; las siguientes piezas lanzan el agente y
+  añaden las pantallas. Al importar un `.ovpn` se incorporan los ficheros de
+  certificado y clave que nombra, así que el perfil sigue funcionando aunque
+  esos ficheros se muevan o se borren. Un fichero de usuario y contraseña
+  nombrado por el perfil va al llavero, no al perfil.
+  - Cada perfil se guarda cifrado en disco con una clave propia, que vive en
+    el llavero (o en la caja fuerte del bloqueo de la aplicación cuando está
+    activado). Borrar un perfil borra su clave, así que tampoco se puede leer
+    una copia de seguridad del fichero.
+  - Los perfiles que HuginnDB no puede ejecutar se rechazan al importarlos,
+    con el motivo: certificados del almacén de Windows o de una tarjeta
+    inteligente, paquetes PKCS#12 y claves privadas cifradas.
+  - El nombre de un perfil es único en el equipo. Una conexión nombrará la VPN
+    por la que pasa, y un origen compartido lleva solo ese nombre: cada equipo
+    importa su propio perfil y sus credenciales.
 
 ### Corregido
 

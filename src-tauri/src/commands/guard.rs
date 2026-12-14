@@ -539,6 +539,14 @@ pub(crate) const HUMAN_POLICY: &[(&str, &str)] = &[
     ("vault::vault_disable", "none"),
     ("vault::vault_change_password", "none"),
     ("vault::vault_reset", "none"),
+    // VPN profiles: a file and the keychain. A connection through a VPN is
+    // bound like any other, by the commands that touch its database.
+    ("vpn::list_vpn_profiles", "none"),
+    ("vpn::import_vpn_profile", "none"),
+    ("vpn::rename_vpn_profile", "none"),
+    ("vpn::delete_vpn_profile", "none"),
+    ("vpn::set_vpn_credentials", "none"),
+    ("vpn::forget_vpn_password", "none"),
 ];
 
 #[cfg(test)]

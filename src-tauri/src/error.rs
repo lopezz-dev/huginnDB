@@ -110,6 +110,10 @@ pub enum AppError {
     #[error("vault error: {0}")]
     Vault(String),
 
+    /// A VPN profile could not be imported, read or opened (`crate::vpn`).
+    #[error("vpn error: {0}")]
+    Vpn(String),
+
     /// A network operation exceeded its allotted budget. Most likely the
     /// underlying socket died silently — a NAT/firewall dropping an idle
     /// connection without a FIN/RST — rather than the server refusing
