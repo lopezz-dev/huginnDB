@@ -809,9 +809,15 @@ next call. `schema` stays what it is on SQL: a namespace inside the database
 - With HuginnDB open, the app opens that session and counts it against the
   server's connection budget like any database you expand in the explorer.
 - Without the app, the connector opens it itself, and needs room for it in
-  its own budget: with the default `--max-connections 2` the connection's own
-  pool already takes it all, and the call is refused saying so. Open the app,
-  raise `--max-connections`, or name the database in the statement
+  its own budget. The connection's own pool leaves room for one database
+  session when the budget can spare it, as the app does, and an idle session
+  in another database on the same server is closed to make room for the next
+  one (it reopens by itself when a call names that database again). The
+  default `--max-connections 2` cannot fit both, so a call naming a database
+  is refused with the budget that would: `--max-connections 4` for one
+  connection and one database. When the connection's own limit in HuginnDB is
+  the lower of the two, the message names that limit instead. Otherwise open
+  the app, or on MySQL and SQL Server name the database in the statement
   (`SELECT … FROM other_db.dbo.customers`).
 - A database the organization's policy hides from the AI is refused before
   any session is opened.
