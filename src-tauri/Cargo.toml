@@ -3,7 +3,11 @@
 # list on purpose (see mcp-server/Cargo.toml and gotcha #19) so
 # tauri-bundler's Windows bundling never enumerates it.
 [workspace]
-members = ["mcp-server"]
+members = ["mcp-server", "vpn-protocol"]
+# The VPN agent compiles the OpenVPN 3 core and its C++ dependencies, which
+# need vcpkg and a C++ toolchain. Out of the workspace so building the app
+# never does; it has its own CI job (see vpn-agent/Cargo.toml).
+exclude = ["vpn-agent"]
 resolver = "2"
 
 [package]

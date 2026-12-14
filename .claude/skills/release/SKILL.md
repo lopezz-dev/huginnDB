@@ -33,7 +33,7 @@ git merge-base --is-ancestor origin/main develop && echo ok   # must print ok
 
 Also check:
 
-- The four manifests currently agree on the previous version (`package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/mcp-server/Cargo.toml`) and the target is greater.
+- The six manifests currently agree on the previous version (`package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/mcp-server/Cargo.toml`, `src-tauri/vpn-protocol/Cargo.toml`, `src-tauri/vpn-agent/Cargo.toml`) and the target is greater.
 - `## [Unreleased]` in `CHANGELOG.md` and `## [Sin publicar]` in `CHANGELOG.es.md` both have content, with the **same number of entries per `###` subsection**. If the Spanish file is behind, translate the missing entries now as part of the cut — the two files are one deliverable.
 - Compare `git log --first-parent --oneline vPREV..develop` with the changelog. A merged `feat:`/`fix:` PR with no entry means the changelog was forgotten (it has happened: 1.21.0). Add the entry in both languages, in the style of its neighbours.
 
@@ -51,9 +51,12 @@ Edit exactly these, nothing else:
 | `src-tauri/tauri.conf.json` | `"version"` |
 | `src-tauri/Cargo.toml` | `[package].version` |
 | `src-tauri/mcp-server/Cargo.toml` | `[package].version` |
-| `src-tauri/Cargo.lock` | the `version` line of the two path packages `huginndb` and `huginndb-mcp` only |
+| `src-tauri/vpn-protocol/Cargo.toml` | `[package].version` |
+| `src-tauri/vpn-agent/Cargo.toml` | `[package].version` |
+| `src-tauri/Cargo.lock` | the `version` line of the three path packages `huginndb`, `huginndb-mcp` and `huginndb-vpn-protocol` only |
+| `src-tauri/vpn-agent/Cargo.lock` | the `version` line of `huginndb-vpn` and `huginndb-vpn-protocol` only (the agent is outside the workspace and has its own lock, ADR #147) |
 
-For `Cargo.lock` never do a blind find-and-replace of the old version string — other crates may share it. Target the two `[[package]]` blocks by name. `cargo check --locked` in §5 is the proof that the lock is right.
+For `Cargo.lock` never do a blind find-and-replace of the old version string — other crates may share it. Target the `[[package]]` blocks by name. `cargo check --locked` in §5 is the proof that the workspace lock is right, and `cargo metadata --locked` the proof for the agent's (it reads the lock without building the agent, which would need vcpkg).
 
 `mcpb/manifest.json` is **deliberately untouched**: `scripts/build-mcpb.sh` overwrites its `version` from `package.json` at package time.
 
@@ -79,6 +82,7 @@ Write the highlights **by hand** from the user's point of view — what changed 
 ```bash
 pnpm typecheck && pnpm test
 cd src-tauri && cargo check --locked && cargo check --locked -p huginndb-mcp && cargo test --lib
+cargo metadata --locked --format-version 1 --manifest-path vpn-agent/Cargo.toml > /dev/null
 ```
 
 The tests include the i18n/appInfo checks that catch a missing translation key or a `releaseNotes` entry whose version does not match. If anything fails, stop and report; do not commit a broken cut.

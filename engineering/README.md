@@ -36,7 +36,7 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 ## Index
 
 <!-- index:start -->
-146 entries: 118 ADRs, 18 gotchas, 10 conventions.
+147 entries: 119 ADRs, 18 gotchas, 10 conventions.
 
 | # | Type | Title | Status | Date |
 | - | ---- | ----- | ------ | ---- |
@@ -186,4 +186,5 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 | 144 | Convention | ["…" goes on a placeholder, a state in progress or elided text — never on an action](conventions/convention-144-ellipsis-only-on-placeholders-progress-and-elided-text.md) | active | 2026-11-20 |
 | 145 | ADR | [Under a rule that limits relations, a free MongoDB read is judged by the collections it names](adr/adr-145-a-mongo-read-under-a-scoped-rule-is-judged-by-the-collections-it-names.md) | accepted | 2026-12-10 |
 | 146 | ADR | [a pool's route to its server has one owner, and a view holds its parent's route rather than its port](adr/adr-146-a-pools-route-has-one-owner.md) | accepted | 2026-12-11 |
+| 147 | ADR | [a VPN runs in a helper process that embeds the OpenVPN 3 core and publishes local forwards, with no system adapter](adr/adr-147-a-vpn-runs-in-a-helper-process-with-no-system-adapter.md) | accepted | 2026-12-11 |
 <!-- index:end -->

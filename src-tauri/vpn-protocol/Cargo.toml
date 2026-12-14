@@ -1,0 +1,17 @@
+[package]
+name = "huginndb-vpn-protocol"
+version = "1.40.1"
+description = "What HuginnDB and its VPN agent (huginndb-vpn) say to each other"
+authors = ["HuginnDB contributors"]
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# Types only, so both sides can depend on it: the app (a workspace member, like
+# this crate) and the agent in ../vpn-agent, which is kept out of the
+# workspace because it compiles C++ (see its Cargo.toml). Anything that does
+# I/O beyond reading and writing one line belongs to one side or the other.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1.8", features = ["serde"] }
