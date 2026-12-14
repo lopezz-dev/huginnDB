@@ -153,6 +153,12 @@ Template: [`../templates/gotcha.md`](../templates/gotcha.md).
 | - | ----- | ---- | ------ |
 | 23 | Gotcha: [A running huginndb-mcp.exe blocks the self-updater's overwrite](gotcha-023-mcp-sidecar-blocks-updater.md) | Tauri's NSIS template only closes the main huginndb.exe, so a running huginndb-mcp.exe makes the update overwrite fail with ERROR_SHARING_VIOLATION, surfaced as a generic access-denied error. | active |
 
+### vpn
+
+| # | Entry | Trap | Status |
+| - | ----- | ---- | ------ |
+| 148 | ADR: [a VPN profile is imported whole, with the files it names inlined, and sealed on disk under a key of its own in the keychain](../adr/adr-148-vpn-profiles-sealed-per-profile-with-their-files-inlined.md) | A real `.ovpn` is a secret as a whole: its private key and its `tls-crypt` key are usually inline, and when they are not, the profile names files next to it that hold them. HuginnDB keeps imported profiles in `vpn_profiles.json` (`crate::vpn::store`), each one sealed with AES-256-GCM (`crate::crypto`, the cipher the app lock's vault already used, now shared) under a random 32-byte key that only the keychain holds, at account `vpn::{id}::key`. The password, when the profile signs in with one, is at `vpn::{id}::password`. Both go through `keychain::{get,set,delete}_password`, so with the app lock on they live in the vault (ADR #118) and are refused while it is locked. | accepted |
+
 ### webview2
 
 | # | Entry | Trap | Status |

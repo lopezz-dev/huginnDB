@@ -26,6 +26,7 @@ mod app_lock;
 mod bridge;
 mod commands;
 mod credentials;
+mod crypto;
 mod db;
 mod error;
 pub mod json_schemas;
@@ -63,6 +64,7 @@ mod themes;
 mod transfer;
 mod updater;
 mod vault;
+mod vpn;
 mod window_chrome;
 
 use state::{AppState, StartupArgs};
@@ -603,6 +605,12 @@ pub fn run() {
             commands::credentials::set_personal_credentials,
             commands::credentials::clear_personal_credentials,
             commands::credentials::remember_password,
+            commands::vpn::list_vpn_profiles,
+            commands::vpn::import_vpn_profile,
+            commands::vpn::rename_vpn_profile,
+            commands::vpn::delete_vpn_profile,
+            commands::vpn::set_vpn_credentials,
+            commands::vpn::forget_vpn_password,
             commands::origin_doc::probe_origin_writable,
             commands::origin_doc::open_origin_document,
             commands::origin_doc::list_publishable_environments,

@@ -35,6 +35,7 @@ pub mod themes;
 pub mod updater;
 pub mod vault;
 pub mod view;
+pub mod vpn;
 pub mod write_batch;
 
 #[cfg(test)]

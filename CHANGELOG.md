@@ -23,6 +23,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     app does not (see CONTRIBUTING). Its third-party code, the OpenVPN 3 core
     under MPL-2.0 among it, is listed in
     `src-tauri/vpn-agent/THIRD_PARTY.md`. Design: ADR #147.
+- **VPN, second piece: where imported profiles are kept** (#373). Not visible
+  in the app yet; the next pieces launch the agent and add the screens.
+  Importing an `.ovpn` folds in the certificate and key files it names, so the
+  profile keeps working if those files are moved or deleted. A username and
+  password file named by the profile goes to the keychain, not into the
+  profile.
+  - Each profile is encrypted on disk under a key of its own, kept in the
+    keychain (or in the app lock's vault when the lock is on). Deleting a
+    profile deletes its key, so a backup of the file cannot be read either.
+  - Profiles HuginnDB cannot run are refused at import with the reason:
+    certificates held in the Windows certificate store or on a smart card,
+    PKCS#12 bundles and encrypted private keys.
+  - A profile's name is unique on the machine. A connection will name the VPN
+    it goes through, and a shared origin carries only that name: each machine
+    imports its own profile and credentials.
 
 ### Fixed
 
