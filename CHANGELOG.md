@@ -113,9 +113,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **The Windows installer wears the app's colours and logo.** The setup
   wizard was NSIS's stock grey one. Its welcome and finish pages now show a
-  sidebar in the default theme's dark navy with the HuginnDB mark, the
-  wordmark and the app's halftone dots in the brand blue, every other page
-  carries the wordmark in its header, and the installer's own icon is the
+  sidebar in the default theme's dark navy with the HuginnDB wordmark over
+  the app's halftone dots in the brand blue, every other page carries the H
+  mark at the right of its header, and the installer's own icon is the
   app's. The bitmaps are rendered from `brand/` by
   `scripts/installer-art.ps1` and committed. The pages themselves keep
   NSIS's light background on purpose: on a dark one, Windows draws the

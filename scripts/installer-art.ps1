@@ -39,7 +39,7 @@ function Add-Fitted($g, $img, [double]$x, [double]$y, [double]$w, [double]$h) {
     $g.DrawImage($img, [single]($x + ($w - $dw) / 2), [single]($y + ($h - $dh) / 2), [single]$dw, [single]$dh)
 }
 
-# --- Sidebar: navy, a halftone lattice that fades upward, the mark on top. ---
+# --- Sidebar: navy, a halftone lattice that fades upward, the wordmark. ---
 $canvas = New-Canvas 164 314
 $bmp = $canvas[0]; $g = $canvas[1]
 $g.Clear($navy)
@@ -60,30 +60,29 @@ for ($row = 0; $row * $step -lt 314 + $step; $row++) {
     $brush.Dispose()
 }
 
-$mark = [System.Drawing.Image]::FromFile((Join-Path $root 'brand/huginn-mark.png'))
-Add-Fitted $g $mark 27 36 110 110
-$mark.Dispose()
-
 $lockup = [System.Drawing.Image]::FromFile((Join-Path $root 'brand/huginn-lockup.png'))
 # The lockup's canvas has wide transparent margins; crop to the wordmark.
 # (Its opaque bounds, measured once: 12,136 to 1656,742.)
 $crop = New-Object System.Drawing.RectangleF 8, 132, 1652, 614
 $ratio = $crop.Height / $crop.Width
-$dest = New-Object System.Drawing.RectangleF 14, 166, 136, ([single](136 * $ratio))
+$dest = New-Object System.Drawing.RectangleF 8, 92, 148, ([single](148 * $ratio))
 $g.DrawImage($lockup, $dest, $crop, [System.Drawing.GraphicsUnit]::Pixel)
 
 $g.Dispose()
 $bmp.Save((Join-Path $out 'installer-sidebar.bmp'), [System.Drawing.Imaging.ImageFormat]::Bmp)
 $bmp.Dispose()
 
-# --- Header: the page's own white, the wordmark on the right. ---
+$lockup.Dispose()
+
+# --- Header: the page's own white, the H mark at its right edge. ---
+# hooks.nsi defines MUI_HEADERIMAGE_RIGHT, so this bitmap sits at the
+# header's right and its blank left part continues the page's white.
 $canvas = New-Canvas 150 57
 $bmp = $canvas[0]; $g = $canvas[1]
 $g.Clear([System.Drawing.Color]::White)
-$w = 138; $h = $w * $ratio
-$dest = New-Object System.Drawing.RectangleF 6, ([single]((57 - $h) / 2)), $w, ([single]$h)
-$g.DrawImage($lockup, $dest, $crop, [System.Drawing.GraphicsUnit]::Pixel)
-$lockup.Dispose()
+$mark = [System.Drawing.Image]::FromFile((Join-Path $root 'brand/huginn-mark.png'))
+Add-Fitted $g $mark 97 4 49 49
+$mark.Dispose()
 
 $g.Dispose()
 $bmp.Save((Join-Path $out 'installer-header.bmp'), [System.Drawing.Imaging.ImageFormat]::Bmp)
