@@ -69,6 +69,28 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     `build.rs`, y un release se niega a empaquetar uno que siga vacío. Las
     librerías de C/C++ del agente se compilan una vez y CI y los releases
     las reutilizan desde una caché. Diseño: ADR #150.
+- **VPN, última pieza: elegir una VPN desde la aplicación** (#373). Una
+  conexión ya puede ir por un perfil OpenVPN desde las pantallas, sin cliente
+  VPN, sin adaptador y sin permisos de administrador.
+  - La pestaña **Túnel SSH** del diálogo de conexión pasa a ser **Red**, con
+    una sola elección: Directa, Túnel SSH o VPN. Las conexiones guardadas con
+    túnel se abren con «Túnel SSH» elegido y todos sus campos como estaban; en
+    disco no cambia nada.
+  - **Ajustes → VPN** importa perfiles `.ovpn`, los renombra o los elimina, y
+    guarda u olvida el usuario y la contraseña de cada uno. La pestaña Red
+    también puede importar uno, y avisa cuando una conexión nombra una VPN que
+    este equipo no tiene, como puede pasar con una conexión de un origen
+    compartido.
+  - Renombrar un perfil actualiza las conexiones que lo usan; las de un origen
+    compartido conservan su nombre, y el diálogo dice cuántas son. Eliminar uno
+    dice cuántas conexiones se quedan sin VPN.
+  - Un perfil que inicia sesión con usuario y no tiene ninguno guardado lo pide
+    antes de conectar, en vez de fallar.
+  - El código de un solo uso se pide en un diálogo una vez por sesión de VPN;
+    cancelarlo cancela la conexión.
+  - La barra de estado muestra las VPN activas, con su dirección, y permite
+    desconectar una. Una VPN que se cae avisa de que está reconectando, y
+    vuelve a avisar cuando se recupera o si termina.
 
 ### Corregido
 

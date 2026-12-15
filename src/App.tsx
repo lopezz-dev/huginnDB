@@ -71,6 +71,8 @@ import { EnvironmentEditorDialog } from "@/components/connection/dialogs/Environ
 import { EnvironmentDeleteConfirmDialog } from "@/components/connection/dialogs/EnvironmentDeleteConfirmDialog";
 import { ConfirmHost } from "@/components/common/ConfirmHost";
 import { PasswordPromptHost } from "@/components/connection/PasswordPromptHost";
+import { VpnChallengeHost } from "@/components/connection/VpnChallengeHost";
+import { VpnCredentialsHost } from "@/components/connection/VpnCredentialsHost";
 import { startAiStreamBridge } from "@/lib/bridges/ai-stream-bridge";
 import { startLogBridge } from "@/lib/bridges/log-bridge";
 import {
@@ -78,6 +80,7 @@ import {
   useCliIntents,
 } from "@/lib/cli/useCliIntents";
 import { startConnectionHealthBridge } from "@/lib/bridges/connection-health-bridge";
+import { startVpnBridge } from "@/lib/bridges/vpn-bridge";
 import { startConnectionSyncBridge } from "@/lib/bridges/connection-sync-bridge";
 import { startWindowListBridge } from "@/lib/bridges/window-list-bridge";
 import { WindowColorBadge } from "@/components/shell/WindowColorBadge";
@@ -315,6 +318,7 @@ export default function App() {
   // background keepalive (`src-tauri/src/keepalive.rs`) detects a dead
   // pool, instead of the user finding out mid-query.
   useBridge(startConnectionHealthBridge);
+  useBridge(startVpnBridge);
 
   // Cross-window sync (issue #18): every window shares one backend
   // AppState, but each window's frontend used to hold a private snapshot
@@ -653,6 +657,8 @@ export default function App() {
         {/* Replaces `window.confirm` — see `lib/confirmDestructive.ts`. */}
         <ConfirmHost />
         <PasswordPromptHost />
+        <VpnCredentialsHost />
+        <VpnChallengeHost />
         <div className="flex-1 overflow-hidden">
           <AppShell />
         </div>

@@ -32,6 +32,7 @@ export type SettingsSection =
   | "grid"
   | "notifications"
   | "connections"
+  | "vpn"
   | "appearance"
   | "shortcuts"
   | "jsonSchemas"

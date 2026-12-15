@@ -70,9 +70,20 @@ SQL Server cifra por defecto y la mayoría de instalaciones on-premise presentan
 un certificado autofirmado; por eso tiene su propio interruptor **Confiar en el
 certificado del servidor** en lugar de la casilla SSL compartida.
 
+## Red: cómo llega una conexión a su servidor
+
+La pestaña **Red** del diálogo de conexión elige una ruta: **Directa**, **Túnel
+SSH** o **VPN**. Todavía no se pueden combinar: una VPN con un túnel SSH encima se
+rechaza al guardar la conexión. Una conexión guardada antes de que existiera esta
+pestaña se abre con la ruta que ya tenía, con todos sus campos. Ninguna ruta está
+disponible para SQLite (un fichero local no tiene adónde llegar) ni para
+`mongodb+srv://` (un registro SRV resuelve a varios hosts del replica set, y un
+túnel o un reenvío de VPN solo pueden dar frente a uno; usa una URI directa
+`mongodb://host:puerto` para elegir ruta en MongoDB).
+
 ## Túnel SSH
 
-La pestaña **Túnel SSH** convierte la conexión en tunelizada: HuginnDB abre un
+Elegir **Túnel SSH** convierte la conexión en tunelizada: HuginnDB abre un
 listener local, lo reenvía a `(host, puerto)` por un canal SSH `direct-tcpip` y
 apunta el driver a `127.0.0.1`. La base de datos no necesita configuración alguna
 para esto.
@@ -90,10 +101,45 @@ para esto.
   cualquiera** se salta la comprobación y renuncia a la protección contra MITM.
   Las huellas aceptadas viven en `known_hosts.json` y el diálogo puede olvidar
   una.
-- No está disponible para SQLite (un fichero local no tiene a dónde tunelizar) ni
-  para `mongodb+srv://` (un registro SRV resuelve a varios hosts del replica set,
-  y un túnel solo puede dar frente a uno — usa una URI directa
-  `mongodb://host:puerto` para tunelizar MongoDB).
+- Pasar una conexión guardada a otra ruta y guardarla olvida su contraseña o
+  passphrase SSH guardada, igual que siempre ha hecho apagar el túnel.
+
+## VPN
+
+Elegir **VPN** hace que la conexión vaya por un perfil OpenVPN que HuginnDB
+ejecuta por su cuenta, en un proceso auxiliar (`huginndb-vpn`) que viene con la
+app. No intervienen ni un cliente VPN, ni un adaptador de red, ni permisos de
+administrador, y solo pasan por ella las conexiones de HuginnDB: el resto del
+equipo no. El host y el puerto de la pestaña General se alcanzan dentro de la
+VPN.
+
+- Los **perfiles** se importan desde un fichero `.ovpn`, en **Ajustes → VPN** o
+  con **Importar .ovpn** en la pestaña Red. Los ficheros que nombra el perfil (CA,
+  certificado, clave, `tls-crypt`…) se incluyen dentro, y el resultado se guarda
+  cifrado con su clave en el llavero; el fichero original ya no hace falta. Se
+  rechazan al importar, con el motivo, los perfiles que guardan el certificado en
+  el almacén de Windows o en una tarjeta inteligente, los PKCS#12 y las claves
+  privadas cifradas. El protocolo de FortiClient no es OpenVPN y no está
+  soportado.
+- **La conexión guarda el nombre del perfil**, no el perfil. Una conexión de un
+  origen compartido solo lleva ese nombre, así que cada equipo importa su propio
+  perfil con el mismo nombre; la pestaña Red avisa cuando ese nombre no está en
+  este equipo. Renombrar un perfil en Ajustes actualiza las conexiones que lo
+  usan, salvo las de un origen compartido.
+- **Usuario y contraseña**: un perfil que los usa los pide la primera vez que
+  conecta y los guarda en el llavero (o en la bóveda si el bloqueo de la app está
+  activo). Ajustes → VPN los cambia o los olvida.
+- **Códigos de un solo uso**: cuando el perfil o el servidor piden uno, aparece
+  un diálogo una vez por sesión de VPN, no una vez por conexión. Cancelarlo
+  cancela la conexión.
+- **Una sesión por perfil**, compartida por todas las conexiones que van por él.
+  Sigue activa dos minutos después de cerrarse su última conexión, para que
+  reabrir una no vuelva a iniciar sesión. La barra de estado muestra las VPN
+  activas y permite desconectar una. Una VPN que se cae se reconecta sola, y lo
+  avisa.
+- **El conector MCP** no levanta una VPN por su cuenta: con la app cerrada
+  rechaza una conexión que va por una y dice que abras la app; con la app
+  abierta y su puente activo, usa la sesión de la app.
 
 ## Límites de conexiones
 

@@ -62,6 +62,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Segmented } from "@/components/ui/segmented";
+import { VpnRouteFields } from "@/components/connection/VpnRouteFields";
+import { ensureVpnCredentials } from "@/lib/vpn/credentials";
+import type { ConnectionRoute } from "@/lib/connection/route";
 import { DriverBadge, driverLabel } from "@/components/common/DriverBadge";
 import { ConnectionRail } from "@/components/connection/ConnectionRail";
 import {
@@ -93,7 +97,7 @@ import {
 } from "@/stores/preferences/preferences";
 import { useSchema } from "@/stores/session/schema";
 import { isWindows } from "@/lib/platform";
-import { driverMismatchHint, supportsSshTunnel } from "@/lib/db/driver";
+import { driverMismatchHint } from "@/lib/db/driver";
 import { copyToClipboard } from "@/lib/clipboard";
 
 interface Props {
@@ -180,8 +184,13 @@ export function ConnectionDialog({
     mssqlAuth,
     setMssqlAuth,
     normalizeServerName,
+    route,
+    setRoute,
+    routesAvailable,
+    vpnName,
+    setVpnName,
+    buildVpn,
     sshEnabled,
-    setSshEnabled,
     sshHost,
     setSshHost,
     sshPort,
@@ -238,10 +247,17 @@ export function ConnectionDialog({
   // transient state (search term, multi-selection, range anchor) needs no reset
   // here: Radix unmounts `DialogContent` on close, so the rail remounts with
   // its initial state every time the manager is opened.
+  //
+  // Keyed on the id, not the profile: the caller resolves `initial` from the
+  // profiles list on every render, so any refresh of that list (connecting
+  // reloads it) hands us a new object for the same profile. Depending on the
+  // object sent the form back to the profile the manager was opened on while
+  // the user was connecting another one.
+  const initialId = initial?.id ?? null;
   useEffect(() => {
     if (!open) return;
-    setEditingId(initial?.id ?? null);
-  }, [open, initial]);
+    setEditingId(initialId);
+  }, [open, initialId]);
 
   // Tell the store which profile is on screen, so a full-screen editor opened
   // from here (the origin editor) can put the manager aside and bring it back
@@ -380,6 +396,7 @@ export function ConnectionDialog({
       username,
       ssl,
       ssh_tunnel: buildSshTunnel(),
+      vpn: buildVpn(),
       connection_string:
         driver === "mongodb" ? effectiveMongoUri.trim() || null : null,
       // Persisted explicitly for the URI-less CLI path and form repopulation.
@@ -408,6 +425,9 @@ export function ConnectionDialog({
   async function onTest() {
     setTestStatus({ kind: "testing" });
     try {
+      // Same as a connect: a VPN missing its credentials is asked for first.
+      const vpn = buildVpn();
+      if (vpn) await ensureVpnCredentials(vpn);
       await api.testConnection(
         buildProfile(),
         password || undefined,
@@ -626,7 +646,6 @@ export function ConnectionDialog({
     window.setTimeout(() => setErrorCopied(false), 1500);
   }
 
-  const tunnelTabDisabled = !supportsSshTunnel(driver) || isMongoSrv;
   const busy = saving || connecting;
 
   return (
@@ -721,12 +740,8 @@ export function ConnectionDialog({
                     <TabsTrigger value="general" className="flex-1">
                       {t("connectionDialog.tabs.general")}
                     </TabsTrigger>
-                    <TabsTrigger
-                      value="ssh"
-                      className="flex-1"
-                      disabled={tunnelTabDisabled}
-                    >
-                      {t("connectionDialog.tabs.ssh")}
+                    <TabsTrigger value="network" className="flex-1">
+                      {t("connectionDialog.tabs.network")}
                     </TabsTrigger>
                   </TabsList>
 
@@ -1191,24 +1206,38 @@ export function ConnectionDialog({
                     </div>
                   </TabsContent>
 
-                  <TabsContent value="ssh" className="pt-3">
-                    {tunnelTabDisabled ? (
+                  <TabsContent value="network" className="pt-3">
+                    {!routesAvailable ? (
                       <div className="px-1 py-3 text-xs text-muted-foreground">
                         {isMongoSrv
-                          ? t("connectionDialog.ssh.unavailableForSrv")
-                          : t("connectionDialog.ssh.unavailableForSqlite")}
+                          ? t("connectionDialog.network.unavailableForSrv")
+                          : t("connectionDialog.network.unavailableForSqlite")}
                       </div>
                     ) : (
                       <div className="grid gap-3">
-                        <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-                          <Label className="text-sm">
-                            {t("connectionDialog.ssh.enable")}
-                          </Label>
-                          <Switch
-                            checked={sshEnabled}
-                            onCheckedChange={setSshEnabled}
+                        <div className="grid min-w-0 gap-1">
+                          <Label>{t("connectionDialog.network.route")}</Label>
+                          <Segmented
+                            size="sm"
+                            value={route}
+                            onValueChange={setRoute}
+                            aria-label={t("connectionDialog.network.route")}
+                            options={ROUTES.map((r) => ({
+                              value: r,
+                              label: t(`connectionDialog.network.routes.${r}`),
+                            }))}
                           />
+                          <p className="text-2xs leading-snug text-muted-foreground">
+                            {t(`connectionDialog.network.routeHint.${route}`)}
+                          </p>
                         </div>
+                        {route === "vpn" && (
+                          <VpnRouteFields
+                            value={vpnName}
+                            onChange={setVpnName}
+                            disabled={fromOrigin}
+                          />
+                        )}
                         {sshEnabled && (
                           <>
                             <div className="grid grid-cols-3 gap-2">
@@ -1535,6 +1564,9 @@ export function ConnectionDialog({
     </>
   );
 }
+
+/** The Network tab's choices, in the order they are offered. */
+const ROUTES: readonly ConnectionRoute[] = ["direct", "ssh", "vpn"];
 
 function Field({
   label,

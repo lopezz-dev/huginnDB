@@ -63,6 +63,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     a release refuses to bundle one that is still empty. The agent's C/C++
     libraries are built once and reused from a cache by CI and releases.
     Design: ADR #150.
+- **VPN, last piece: choosing a VPN in the app** (#373). A connection can now
+  go through an OpenVPN profile from the screens, with no VPN client,
+  adapter or administrator rights.
+  - The connection dialog's **SSH tunnel** tab is now **Network**, with one
+    choice: Direct, SSH tunnel or VPN. Connections saved with a tunnel open
+    with "SSH tunnel" chosen and every field as it was; nothing on disk
+    changes.
+  - **Settings → VPN** imports `.ovpn` profiles and renames or deletes them,
+    and sets or forgets the username and password each signs in with. The
+    Network tab can import one too, and says when a connection names a VPN
+    this machine does not have — as a connection from a shared origin may.
+  - Renaming a profile updates the connections that use it; those from a
+    shared origin keep their name, and the rename says how many. Deleting one
+    says how many connections it leaves without a VPN.
+  - A profile that signs in with a username and has none saved asks for it
+    before connecting, instead of failing.
+  - The one-time code is asked in a prompt once per VPN session; cancelling it
+    cancels the connection.
+  - The status bar shows the VPNs that are up, with their address, and can
+    disconnect one. A VPN that drops says it is reconnecting, and says so
+    again when it is back or if it ends.
 
 ### Fixed
 

@@ -55,6 +55,7 @@ import {
 } from "@/lib/db/mongoUri";
 import { splitSqlServerName, supportsSshTunnel } from "@/lib/db/driver";
 import { DEFAULT_PORTS } from "@/lib/constants";
+import { initialRoute, type ConnectionRoute } from "@/lib/connection/route";
 import { api } from "@/lib/tauri";
 import { usePreferences } from "@/stores/preferences/preferences";
 import type {
@@ -135,8 +136,16 @@ export function useConnectionForm(open: boolean) {
    *  instances for an encrypted connection to come up at all. */
   const [mssqlTrustCert, setMssqlTrustCert] = useState(true);
   const [mssqlAuth, setMssqlAuth] = useState<MsSqlAuth>("sql");
+  // Network route ----------------------------------------------------------
+  /** How the connection reaches its server: one choice, because v1 cannot
+   *  combine an SSH tunnel with a VPN (`net::route` refuses both). The SSH
+   *  fields below are kept while another route is chosen, so switching back
+   *  before saving loses nothing. */
+  const [route, setRoute] = useState<ConnectionRoute>("direct");
+  /** The VPN profile's name, as `ConnectionProfile.vpn` stores it. */
+  const [vpnName, setVpnName] = useState("");
+  const sshEnabled = route === "ssh";
   // SSH tunnel fields ------------------------------------------------------
-  const [sshEnabled, setSshEnabled] = useState(false);
   const [sshHost, setSshHost] = useState("");
   const [sshPort, setSshPort] = useState(22);
   const [sshUsername, setSshUsername] = useState("");
@@ -213,9 +222,10 @@ export function useConnectionForm(open: boolean) {
       // asking: the URI it was about to fold is not on screen any more.
       setMongoFoldConflict(null);
 
+      setRoute(initialRoute(p));
+      setVpnName(p.vpn ?? "");
       const tunnel = p.ssh_tunnel;
       if (tunnel) {
-        setSshEnabled(true);
         setSshHost(tunnel.host);
         setSshPort(tunnel.port);
         setSshUsername(tunnel.username);
@@ -224,7 +234,6 @@ export function useConnectionForm(open: boolean) {
         setSshLocalPort(tunnel.local_port);
         setSshHostKeyPolicy(tunnel.host_key_policy);
       } else {
-        setSshEnabled(false);
         setSshHost("");
         setSshPort(22);
         setSshUsername("");
@@ -260,7 +269,8 @@ export function useConnectionForm(open: boolean) {
       setMssqlTrustCert(true);
       setMssqlAuth("sql");
 
-      setSshEnabled(false);
+      setRoute("direct");
+      setVpnName("");
       setSshHost("");
       setSshPort(22);
       setSshUsername("");
@@ -308,8 +318,13 @@ export function useConnectionForm(open: boolean) {
     driver === "mongodb" &&
     effectiveMongoUri.trim().startsWith("mongodb+srv://");
 
+  /** Whether this driver and URI can take a route other than direct: SQLite
+   *  has no server, and an SRV URI resolves to several hosts, which neither a
+   *  tunnel nor a VPN forward (one host and port each) can carry. */
+  const routesAvailable = supportsSshTunnel(driver) && !isMongoSrv;
+
   function buildSshTunnel(): SshTunnel | null {
-    if (!sshEnabled || !supportsSshTunnel(driver) || isMongoSrv) return null;
+    if (!sshEnabled || !routesAvailable) return null;
     const auth: SshAuth =
       sshAuthMethod === "key"
         ? { kind: "key", path: sshKeyPath }
@@ -322,6 +337,12 @@ export function useConnectionForm(open: boolean) {
       local_port: sshLocalPort,
       host_key_policy: sshHostKeyPolicy,
     };
+  }
+
+  /** The VPN the profile goes through, or `null`. */
+  function buildVpn(): string | null {
+    if (route !== "vpn" || !routesAvailable) return null;
+    return vpnName.trim() || null;
   }
 
   function normalizeServerName() {
@@ -442,8 +463,13 @@ export function useConnectionForm(open: boolean) {
     mssqlTrustCert, setMssqlTrustCert,
     mssqlAuth, setMssqlAuth,
     normalizeServerName,
+    // Network route
+    route, setRoute,
+    routesAvailable,
+    vpnName, setVpnName,
+    buildVpn,
     // SSH tunnel
-    sshEnabled, setSshEnabled,
+    sshEnabled,
     sshHost, setSshHost,
     sshPort, setSshPort,
     sshUsername, setSshUsername,

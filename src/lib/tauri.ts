@@ -136,6 +136,8 @@ import type {
   ResolvedJsonSchema,
   LockStatus,
   UnlockAnswer,
+  VpnProfileInfo,
+  VpnSessionInfo,
 } from "@/types";
 
 export const api = {
@@ -472,6 +474,40 @@ export const api = {
   /** Read the trusted SSH host-key fingerprint for `host:port`, if any. */
   getHostKey: (hostPort: string) =>
     invoke<string | null>("get_host_key", { hostPort }),
+
+  // VPN profiles and sessions (issue #373, ADRs #148–#149) ----------------
+
+  /** The VPN profiles this machine has imported. */
+  listVpnProfiles: () => invoke<VpnProfileInfo[]>("list_vpn_profiles"),
+
+  /** Import the `.ovpn` at `path` under `name`. The backend reads it and
+   *  the files it names; the text never crosses to the frontend. */
+  importVpnProfile: (path: string, name: string) =>
+    invoke<VpnProfileInfo>("import_vpn_profile", { path, name }),
+
+  renameVpnProfile: (id: string, name: string) =>
+    invoke<VpnProfileInfo>("rename_vpn_profile", { id, name }),
+
+  deleteVpnProfile: (id: string) => invoke<void>("delete_vpn_profile", { id }),
+
+  /** Set the username a profile signs in with and, when given, store its
+   *  password; without one the stored password (if any) is kept. */
+  setVpnCredentials: (id: string, username: string, password?: string) =>
+    invoke<VpnProfileInfo>("set_vpn_credentials", { id, username, password }),
+
+  /** Forget a profile's stored password; the next connect asks for it. */
+  forgetVpnPassword: (id: string) =>
+    invoke<VpnProfileInfo>("forget_vpn_password", { id }),
+
+  /** The VPN sessions that are up or on their way. */
+  vpnStatus: () => invoke<VpnSessionInfo[]>("vpn_status"),
+
+  /** Answer the one-time code the VPN `name` asked for with `challengeId`. */
+  answerVpnChallenge: (name: string, challengeId: number, response: string) =>
+    invoke<void>("answer_vpn_challenge", { name, challengeId, response }),
+
+  /** Stop the VPN `name`; also how a one-time code is declined. */
+  stopVpn: (name: string) => invoke<void>("stop_vpn", { name }),
 
   // Schema introspection -------------------------------------------------
 

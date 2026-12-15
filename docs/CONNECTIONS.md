@@ -65,9 +65,20 @@ SQL Server encrypts by default and most on-premise instances present a
 self-signed certificate, which is why it has its own **Trust server
 certificate** switch instead of the shared SSL toggle.
 
+## Network: how a connection reaches its server
+
+The connection dialog's **Network** tab chooses one route: **Direct**, **SSH
+tunnel** or **VPN**. They cannot be combined yet — a VPN with an SSH tunnel on
+top of it is refused when the connection is saved. A connection saved before
+this tab existed opens with the route it already had, every field included.
+Neither route is available for SQLite (a local file has nothing to reach) or
+for `mongodb+srv://` (an SRV record resolves to several replica-set hosts, and
+a tunnel or a VPN forward can front only one of them — use a direct
+`mongodb://host:port` URI to choose a route for MongoDB).
+
 ## SSH tunnel
 
-The **SSH tunnel** tab turns a connection into a tunnelled one: HuginnDB opens
+Choosing **SSH tunnel** turns a connection into a tunnelled one: HuginnDB opens
 a local listener, forwards it to `(host, port)` over an SSH `direct-tcpip`
 channel, and points the driver at `127.0.0.1`. The database itself needs no
 configuration for this.
@@ -84,10 +95,42 @@ configuration for this.
   requires a fingerprint you already trusted; **Accept any** skips the check
   and gives up MITM protection. Trusted fingerprints live in
   `known_hosts.json` and the dialog can forget one.
-- Not available for SQLite (a local file has nothing to tunnel to) or for
-  `mongodb+srv://` (an SRV record resolves to several replica-set hosts, and
-  one tunnel can front only one of them — use a direct `mongodb://host:port`
-  URI to tunnel MongoDB).
+- Switching a saved connection to another route and saving forgets its stored
+  SSH password or passphrase, as turning the tunnel off always did.
+
+## VPN
+
+Choosing **VPN** sends the connection through an OpenVPN profile that HuginnDB
+runs itself, in a helper process (`huginndb-vpn`) that ships with the app. No
+VPN client, network adapter or administrator rights are involved, and only
+HuginnDB's own connections go through it — the rest of the computer does not.
+The host and port on the General tab are reached inside the VPN.
+
+- **Profiles** are imported from an `.ovpn` file, in **Settings → VPN** or
+  with **Import .ovpn** on the Network tab. The files the profile names (CA,
+  certificate, key, `tls-crypt`…) are folded in, and the result is stored
+  encrypted with its key in the keychain; the original file is no longer
+  needed. Profiles that keep their certificate in the Windows store or on a
+  smart card, PKCS#12 bundles and encrypted private keys are refused at import,
+  with the reason. FortiClient's protocol is not OpenVPN and is not supported.
+- **The connection stores the profile's name**, not the profile. A connection
+  from a shared origin carries only that name, so each machine imports its own
+  profile under the same name; the Network tab says when the name is not on
+  this machine. Renaming a profile in Settings updates the connections that use
+  it, except those from a shared origin.
+- **Username and password**: a profile that signs in with them asks for both
+  the first time it connects, and stores them in the keychain (or in the vault
+  while the app lock is on). Settings → VPN changes or forgets them.
+- **One-time codes**: when the profile or the server asks for one, a prompt
+  appears once per VPN session, not once per connection. Cancelling it cancels
+  the connection.
+- **One session per profile**, shared by every connection through it. It stays
+  up for two minutes after its last connection closes, so reopening one does
+  not sign in again. The status bar shows the VPNs that are up, and can
+  disconnect one. A dropped VPN reconnects by itself, and says so.
+- **The MCP connector** does not bring a VPN up on its own: with the app
+  closed it refuses a connection that goes through one and says to open the
+  app; with the app open and its bridge on, it uses the app's session.
 
 ## Connection limits
 
