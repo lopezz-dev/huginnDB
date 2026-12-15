@@ -236,7 +236,7 @@
     "description": "Credentials are stored in the OS keychain, never written to disk in plaintext.",
     "tabs": {
       "general": "General",
-      "ssh": "SSH tunnel"
+      "network": "Network"
     },
     "fields": {
       "name": "Name",
@@ -277,8 +277,35 @@
       "operationTimeoutHint": "Seconds a single schema read may take against this server — listing databases and tables, describing a relation. Raise it for a server that is simply slow or very large; the default is fine for most. Never bounds a query you run: that runtime is yours. Blank uses the global preference.",
       "operationTimeoutPlaceholder": "default ({{seconds}}s)"
     },
+    "network": {
+      "route": "Route to the server",
+      "routes": {
+        "direct": "Direct",
+        "ssh": "SSH tunnel",
+        "vpn": "VPN"
+      },
+      "routeHint": {
+        "direct": "Connects straight to the host and port on the General tab.",
+        "ssh": "Reaches the server through an SSH bastion. The host on the General tab is resolved from the bastion.",
+        "vpn": "Reaches the server through an OpenVPN profile that HuginnDB runs itself: no VPN client, adapter or administrator rights needed. The host on the General tab is resolved inside the VPN."
+      },
+      "unavailableForSqlite": "SQLite files are opened locally and need no route.",
+      "unavailableForSrv": "A mongodb+srv:// URI resolves to several hosts, which neither an SSH tunnel nor a VPN can carry. Use a direct mongodb://host:port URI to choose a route.",
+      "vpnProfile": "VPN profile",
+      "noProfiles": "No VPN profiles imported yet",
+      "chooseProfile": "Choose a profile",
+      "missingOption": "{{name}} (not on this machine)",
+      "import": "Import .ovpn",
+      "vpnHint": "The connection stores the profile's name, so a shared connection finds the profile with the same name on each machine.",
+      "missing": "This connection goes through the VPN \"{{name}}\", which has not been imported on this machine. Import a profile with that name, or choose another.",
+      "server": "Server",
+      "credentialsMissing": "Signs in with a username and password; none are saved",
+      "credentialsStored": "Signs in as {{user}}",
+      "credentials": "Credentials",
+      "asksCode": "Asks for a one-time code when it connects.",
+      "manage": "Manage VPN profiles"
+    },
     "ssh": {
-      "enable": "Connect through SSH tunnel",
       "host": "SSH host",
       "port": "SSH port",
       "username": "SSH username",
@@ -294,7 +321,6 @@
       "localPort": "Local port",
       "localPortAuto": "Auto",
       "localPortHint": "Leave at 0 to auto-assign a free port.",
-      "unavailableForSqlite": "SQLite files don't need a tunnel.",
       "hostKeyPolicy": "SSH host verification",
       "hostKeyPolicyHint": "How HuginnDB decides whether to trust the server's SSH public key.",
       "policyStrict": "Strict — only previously trusted keys",
@@ -305,8 +331,7 @@
       "forgetHostKey": "Forget host key",
       "forgetConfirm": "Forget the saved SSH host key for {{hostPort}}?",
       "forgetDone": "Host key forgotten. The next connection will trust whatever the server presents (when the policy is \"Trust on first use\").",
-      "forgetNone": "No host key was stored for this host.",
-      "unavailableForSrv": "SSH tunnelling is not available for mongodb+srv:// connections (SRV resolves to multiple hosts). Use a direct mongodb://host:port URI to tunnel."
+      "forgetNone": "No host key was stored for this host."
     },
     "test": "Test",
     "testing": "Testing…",
@@ -1475,6 +1500,10 @@
       "connections": {
         "label": "Connections",
         "desc": "Pools & limits"
+      },
+      "vpn": {
+        "label": "VPN",
+        "desc": "OpenVPN profiles"
       },
       "appearance": {
         "label": "Appearance",
@@ -4625,5 +4654,85 @@
     "hours": "Hours",
     "minutes": "Minutes",
     "seconds": "Seconds"
+  },
+  "vpn": {
+    "state": {
+      "connecting": "Connecting",
+      "up": "Connected",
+      "reconnecting": "Reconnecting",
+      "needs_response": "Waiting for a code",
+      "down": "Disconnected"
+    },
+    "credentials": {
+      "title": "Sign in to the VPN {{name}}",
+      "connectBody": "This VPN signs in with a username and password, and none are saved. They are stored in the keychain (or the vault while the app lock is on) for next time.",
+      "editBody": "The username and password this VPN signs in with. Leave the password empty to keep the one already saved.",
+      "username": "Username",
+      "password": "Password",
+      "passwordKeepPlaceholder": "Password (unchanged)",
+      "connect": "Save and connect"
+    },
+    "challenge": {
+      "title": "Code for the VPN {{name}}",
+      "defaultPrompt": "The VPN server asks for a one-time code.",
+      "response": "Code",
+      "cancel": "Cancel connection",
+      "send": "Send"
+    },
+    "down": {
+      "authFailed": "The server refused the sign-in: {{message}}",
+      "invalidProfile": "The profile cannot be used as written: {{message}}",
+      "unsupported": "The profile needs something HuginnDB does not support: {{message}}"
+    },
+    "reconnectingTitle": "VPN {{name}} lost its connection and is reconnecting",
+    "restoredTitle": "VPN {{name}} is connected again",
+    "downTitle": "VPN {{name}} disconnected",
+    "import": {
+      "pickTitle": "Import an OpenVPN profile",
+      "done": "Imported the VPN profile {{name}}",
+      "failed": "Could not import the VPN profile"
+    },
+    "settings": {
+      "listTitle": "VPN profiles",
+      "import": "Import .ovpn",
+      "empty": "No VPN profiles yet. Import an OpenVPN (.ovpn) file to let connections go through it.",
+      "loadFailed": "Could not read the VPN profiles",
+      "credentialsMissing": "Username and password not saved",
+      "credentialsStored": "Signs in as {{user}}",
+      "noCredentials": "Signs in with its certificate",
+      "asksCode": "asks for a one-time code",
+      "usedBy_one": "used by {{count}} connection",
+      "usedBy_other": "used by {{count}} connections",
+      "credentials": "Username and password",
+      "forgetPassword": "Forget saved password",
+      "forgetFailed": "Could not forget the password",
+      "rename": "Rename",
+      "renaming": "Renaming",
+      "renameTitle": "Rename {{name}}",
+      "renameDescription": "Connections refer to a VPN by its name.",
+      "namePlaceholder": "Profile name",
+      "renameFailed": "Could not rename the profile: {{message}}",
+      "renameUpdates_one": "{{count}} connection will be updated to the new name.",
+      "renameUpdates_other": "{{count}} connections will be updated to the new name.",
+      "renameFromOrigin_one": "{{count}} connection comes from a shared origin and will keep looking for \"{{name}}\".",
+      "renameFromOrigin_other": "{{count}} connections come from a shared origin and will keep looking for \"{{name}}\".",
+      "delete": "Delete",
+      "deleteConfirm": "Delete the VPN profile \"{{name}}\"? Its keys and saved password are removed from this machine.",
+      "deleteConfirmUsed_one": "Delete the VPN profile \"{{name}}\"? {{count}} connection goes through it and will not connect until a profile with that name is imported again.",
+      "deleteConfirmUsed_other": "Delete the VPN profile \"{{name}}\"? {{count}} connections go through it and will not connect until a profile with that name is imported again.",
+      "deleteFailed": "Could not delete the profile",
+      "footnote": "Profiles are stored encrypted, with the files they name folded in; the original .ovpn is not needed after importing. HuginnDB runs the VPN itself, for its own connections only: the rest of the computer does not go through it."
+    },
+    "status": {
+      "one": "VPN {{name}}",
+      "many_one": "{{count}} VPN",
+      "many_other": "{{count}} VPNs",
+      "tooltip": "VPN sessions",
+      "title": "VPN sessions",
+      "upWith": "Connected as {{ip}}",
+      "disconnect": "Disconnect",
+      "stopFailed": "Could not disconnect the VPN {{name}}",
+      "footnote": "A VPN stays up for two minutes after its last connection closes, so reopening one does not sign in again."
+    }
   }
 }

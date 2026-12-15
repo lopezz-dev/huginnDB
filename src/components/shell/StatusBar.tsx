@@ -32,6 +32,7 @@ import { useSessionPanelLayout } from "@/stores/session/panelLayout";
 import { usePendingChord } from "@/stores/session/pendingChord";
 import { formatForDisplay } from "@/lib/keybindings";
 import { StatusConnections } from "@/components/connection/StatusConnections";
+import { StatusVpn } from "@/components/connection/StatusVpn";
 import { EnvironmentSwitcher } from "@/components/connection/EnvironmentSwitcher";
 import {
   DropdownMenu,
@@ -104,6 +105,7 @@ export function StatusBar() {
         <EnvironmentSwitcher />
         <Sep />
         <StatusConnections />
+        <StatusVpn />
 
         {selection && selection.count > 0 && (
           <>

@@ -59,6 +59,57 @@ export type SshAuth =
  */
 export type HostKeyPolicy = "strict" | "accept-new" | "accept-any";
 
+/** A one-time-code prompt an OpenVPN profile declares (`static-challenge`). */
+export interface VpnChallenge {
+  prompt: string;
+  /** Whether what is typed may be shown. */
+  echo: boolean;
+}
+
+/** What the interface knows of an imported VPN profile. Mirrors
+ *  `commands::vpn::VpnProfileInfo`; the profile's text never reaches the
+ *  frontend (ADR #148). */
+export interface VpnProfileInfo {
+  id: string;
+  name: string;
+  /** `host:port` (and protocol) of the first server it tries. */
+  remote: string;
+  needsUserPass: boolean;
+  challenge?: VpnChallenge | null;
+  username?: string | null;
+  /** Whether a password is stored. Without one, a profile that signs in with
+   *  a username cannot connect until it is given. */
+  hasPassword: boolean;
+  importedAt: string;
+}
+
+/** Why a VPN session ended. Mirrors `huginndb_vpn_protocol::DownReason`. */
+export type VpnDownReason =
+  | { kind: "stopped" }
+  | {
+      kind: "auth_failed" | "invalid_profile" | "unsupported" | "failed";
+      message: string;
+    };
+
+/** A running VPN session's state. Mirrors `huginndb_vpn_protocol::VpnState`
+ *  (snake_case, tagged by `state`). */
+export type VpnState =
+  | { state: "connecting" }
+  | { state: "up"; ip: string }
+  | { state: "reconnecting"; reason: string }
+  | {
+      state: "needs_response";
+      challenge_id: number;
+      prompt: string;
+      echo: boolean;
+    }
+  | { state: "down"; reason: VpnDownReason };
+
+/** One session as `vpn_status` and the `huginndb://vpn-state` event carry it:
+ *  the profile name as the connection that started it spelled it, plus its
+ *  state. */
+export type VpnSessionInfo = { name: string } & VpnState;
+
 /** Optional SSH tunnel configuration. */
 export interface SshTunnel {
   host: string;

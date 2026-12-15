@@ -236,7 +236,7 @@
     "description": "Las credenciales se guardan en el llavero del sistema; nunca se escriben en disco en texto plano.",
     "tabs": {
       "general": "General",
-      "ssh": "Túnel SSH"
+      "network": "Red"
     },
     "fields": {
       "name": "Nombre",
@@ -277,8 +277,35 @@
       "operationTimeoutHint": "Segundos que puede tardar una lectura de esquema contra este servidor — listar bases de datos y tablas, describir una relación. Súbelo si el servidor es lento o muy grande; el valor por defecto sirve para la mayoría. Nunca limita una consulta que lances tú: ese tiempo es tuyo. En blanco usa la preferencia global.",
       "operationTimeoutPlaceholder": "por defecto ({{seconds}} s)"
     },
+    "network": {
+      "route": "Ruta hasta el servidor",
+      "routes": {
+        "direct": "Directa",
+        "ssh": "Túnel SSH",
+        "vpn": "VPN"
+      },
+      "routeHint": {
+        "direct": "Conecta directamente con el host y el puerto de la pestaña General.",
+        "ssh": "Llega al servidor a través de un bastión SSH. El host de la pestaña General se resuelve desde el bastión.",
+        "vpn": "Llega al servidor a través de un perfil OpenVPN que HuginnDB ejecuta por su cuenta: sin cliente VPN, sin adaptador y sin permisos de administrador. El host de la pestaña General se resuelve dentro de la VPN."
+      },
+      "unavailableForSqlite": "Los ficheros SQLite se abren en local y no necesitan ruta.",
+      "unavailableForSrv": "Una URI mongodb+srv:// resuelve a varios hosts, y ni un túnel SSH ni una VPN pueden llevarlos. Usa una URI directa mongodb://host:puerto para elegir una ruta.",
+      "vpnProfile": "Perfil VPN",
+      "noProfiles": "Aún no hay perfiles VPN importados",
+      "chooseProfile": "Elige un perfil",
+      "missingOption": "{{name}} (no está en este equipo)",
+      "import": "Importar .ovpn",
+      "vpnHint": "La conexión guarda el nombre del perfil, así que una conexión compartida encuentra en cada equipo el perfil que se llame igual.",
+      "missing": "Esta conexión va por la VPN «{{name}}», que no está importada en este equipo. Importa un perfil con ese nombre o elige otro.",
+      "server": "Servidor",
+      "credentialsMissing": "Inicia sesión con usuario y contraseña; no hay ninguno guardado",
+      "credentialsStored": "Inicia sesión como {{user}}",
+      "credentials": "Credenciales",
+      "asksCode": "Pide un código de un solo uso al conectar.",
+      "manage": "Gestionar perfiles VPN"
+    },
     "ssh": {
-      "enable": "Conectar vía túnel SSH",
       "host": "Host SSH",
       "port": "Puerto SSH",
       "username": "Usuario SSH",
@@ -294,7 +321,6 @@
       "localPort": "Puerto local",
       "localPortAuto": "Auto",
       "localPortHint": "Déjalo en 0 para asignar automáticamente.",
-      "unavailableForSqlite": "Los ficheros SQLite no requieren túnel.",
       "hostKeyPolicy": "Verificación del host SSH",
       "hostKeyPolicyHint": "Cómo decide HuginnDB si confía en la clave pública del servidor SSH.",
       "policyStrict": "Estricta — solo claves ya guardadas",
@@ -305,8 +331,7 @@
       "forgetHostKey": "Olvidar clave del host",
       "forgetConfirm": "¿Olvidar la clave SSH guardada para {{hostPort}}?",
       "forgetDone": "Clave olvidada. La próxima conexión confiará en la que presente el servidor (si la política es \"Confiar al primer uso\").",
-      "forgetNone": "No había ninguna clave guardada para este host.",
-      "unavailableForSrv": "El túnel SSH no está disponible para conexiones mongodb+srv:// (SRV resuelve a varios hosts). Usa una URI directa mongodb://host:puerto para túnel."
+      "forgetNone": "No había ninguna clave guardada para este host."
     },
     "test": "Probar",
     "testing": "Probando…",
@@ -1475,6 +1500,10 @@
       "connections": {
         "label": "Conexiones",
         "desc": "Pools y límites"
+      },
+      "vpn": {
+        "label": "VPN",
+        "desc": "Perfiles OpenVPN"
       },
       "appearance": {
         "label": "Apariencia",
@@ -4625,5 +4654,85 @@
     "hours": "Horas",
     "minutes": "Minutos",
     "seconds": "Segundos"
+  },
+  "vpn": {
+    "state": {
+      "connecting": "Conectando",
+      "up": "Conectada",
+      "reconnecting": "Reconectando",
+      "needs_response": "Esperando un código",
+      "down": "Desconectada"
+    },
+    "credentials": {
+      "title": "Iniciar sesión en la VPN {{name}}",
+      "connectBody": "Esta VPN inicia sesión con usuario y contraseña, y no hay ninguno guardado. Se guardan en el llavero (o en la bóveda si el bloqueo de la app está activo) para la próxima vez.",
+      "editBody": "El usuario y la contraseña con los que inicia sesión esta VPN. Deja la contraseña vacía para conservar la que ya está guardada.",
+      "username": "Usuario",
+      "password": "Contraseña",
+      "passwordKeepPlaceholder": "Contraseña (sin cambios)",
+      "connect": "Guardar y conectar"
+    },
+    "challenge": {
+      "title": "Código para la VPN {{name}}",
+      "defaultPrompt": "El servidor VPN pide un código de un solo uso.",
+      "response": "Código",
+      "cancel": "Cancelar la conexión",
+      "send": "Enviar"
+    },
+    "down": {
+      "authFailed": "El servidor rechazó el inicio de sesión: {{message}}",
+      "invalidProfile": "El perfil no se puede usar tal como está escrito: {{message}}",
+      "unsupported": "El perfil necesita algo que HuginnDB no admite: {{message}}"
+    },
+    "reconnectingTitle": "La VPN {{name}} perdió la conexión y está reconectando",
+    "restoredTitle": "La VPN {{name}} vuelve a estar conectada",
+    "downTitle": "La VPN {{name}} se ha desconectado",
+    "import": {
+      "pickTitle": "Importar un perfil OpenVPN",
+      "done": "Perfil VPN {{name}} importado",
+      "failed": "No se pudo importar el perfil VPN"
+    },
+    "settings": {
+      "listTitle": "Perfiles VPN",
+      "import": "Importar .ovpn",
+      "empty": "Aún no hay perfiles VPN. Importa un fichero OpenVPN (.ovpn) para que las conexiones puedan ir por él.",
+      "loadFailed": "No se pudieron leer los perfiles VPN",
+      "credentialsMissing": "Usuario y contraseña sin guardar",
+      "credentialsStored": "Inicia sesión como {{user}}",
+      "noCredentials": "Inicia sesión con su certificado",
+      "asksCode": "pide un código de un solo uso",
+      "usedBy_one": "la usa {{count}} conexión",
+      "usedBy_other": "la usan {{count}} conexiones",
+      "credentials": "Usuario y contraseña",
+      "forgetPassword": "Olvidar la contraseña guardada",
+      "forgetFailed": "No se pudo olvidar la contraseña",
+      "rename": "Renombrar",
+      "renaming": "Renombrando",
+      "renameTitle": "Renombrar {{name}}",
+      "renameDescription": "Las conexiones se refieren a una VPN por su nombre.",
+      "namePlaceholder": "Nombre del perfil",
+      "renameFailed": "No se pudo renombrar el perfil: {{message}}",
+      "renameUpdates_one": "{{count}} conexión se actualizará con el nombre nuevo.",
+      "renameUpdates_other": "{{count}} conexiones se actualizarán con el nombre nuevo.",
+      "renameFromOrigin_one": "{{count}} conexión viene de un origen compartido y seguirá buscando «{{name}}».",
+      "renameFromOrigin_other": "{{count}} conexiones vienen de un origen compartido y seguirán buscando «{{name}}».",
+      "delete": "Eliminar",
+      "deleteConfirm": "¿Eliminar el perfil VPN «{{name}}»? Sus claves y la contraseña guardada se borran de este equipo.",
+      "deleteConfirmUsed_one": "¿Eliminar el perfil VPN «{{name}}»? {{count}} conexión va por él y no conectará hasta que se vuelva a importar un perfil con ese nombre.",
+      "deleteConfirmUsed_other": "¿Eliminar el perfil VPN «{{name}}»? {{count}} conexiones van por él y no conectarán hasta que se vuelva a importar un perfil con ese nombre.",
+      "deleteFailed": "No se pudo eliminar el perfil",
+      "footnote": "Los perfiles se guardan cifrados, con los ficheros que nombran incluidos dentro; tras importarlo ya no hace falta el .ovpn original. HuginnDB ejecuta la VPN por su cuenta y solo para sus propias conexiones: el resto del equipo no pasa por ella."
+    },
+    "status": {
+      "one": "VPN {{name}}",
+      "many_one": "{{count}} VPN",
+      "many_other": "{{count}} VPN",
+      "tooltip": "Sesiones VPN",
+      "title": "Sesiones VPN",
+      "upWith": "Conectada como {{ip}}",
+      "disconnect": "Desconectar",
+      "stopFailed": "No se pudo desconectar la VPN {{name}}",
+      "footnote": "Una VPN sigue activa dos minutos después de cerrarse su última conexión, para que reabrir una no vuelva a iniciar sesión."
+    }
   }
 }

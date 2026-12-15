@@ -33,6 +33,21 @@ export async function pickJsonFile(
 }
 
 /**
+ * Ask the user for an OpenVPN profile to import (issue #373). `null` when
+ * they cancel. Only the path comes back: the backend reads the file and the
+ * files it names, and the text never reaches the frontend (ADR #148).
+ */
+export async function pickOvpnFile(title: string): Promise<string | null> {
+  const picked = await openFileDialog({
+    multiple: false,
+    directory: false,
+    title,
+    filters: [{ name: "OpenVPN", extensions: ["ovpn", "conf"] }],
+  });
+  return typeof picked === "string" && picked ? picked : null;
+}
+
+/**
  * Ask the user for a file to import into a table (ADR #139): CSV, JSON or
  * Excel. `null` when they cancel. The extensions are the ones
  * `ImportFormat::from_path` in `db/import_file.rs` accepts.

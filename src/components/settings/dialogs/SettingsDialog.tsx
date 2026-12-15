@@ -41,6 +41,7 @@ import {
   Bot,
   Cable,
   Network,
+  Waypoints,
   Cog,
   LockKeyhole,
   FolderSync,
@@ -85,6 +86,7 @@ import { EditorSection } from "@/components/settings/sections/EditorSection";
 import { GridSection } from "@/components/settings/sections/GridSection";
 import { NotificationsSection } from "@/components/settings/sections/NotificationsSection";
 import { ConnectionsSection } from "@/components/settings/sections/ConnectionsSection";
+import { VpnSection } from "@/components/settings/sections/VpnSection";
 import { AppearanceSection } from "@/components/settings/sections/AppearanceSection";
 import { ShortcutsSection } from "@/components/settings/sections/ShortcutsSection";
 import { McpSection } from "@/components/settings/sections/McpSection";
@@ -147,6 +149,9 @@ const NAV: { group: string; items: { id: SettingsSection; icon: SectionIcon }[] 
     group: "data",
     items: [
       { id: "connections", icon: Network },
+      // The VPN profiles connections go through (issue #373): data a person
+      // imports, beside the connections that use it.
+      { id: "vpn", icon: Waypoints },
       { id: "jsonSchemas", icon: FileJson },
       { id: "origins", icon: FolderSync },
     ],
@@ -490,6 +495,7 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                   {section === "grid" && <GridSection />}
                   {section === "notifications" && <NotificationsSection />}
                   {section === "connections" && <ConnectionsSection />}
+                  {section === "vpn" && <VpnSection />}
                   {section === "appearance" && <AppearanceSection />}
                   {section === "shortcuts" && <ShortcutsSection />}
                   {section === "jsonSchemas" && <JsonSchemasSection />}

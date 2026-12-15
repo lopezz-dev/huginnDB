@@ -31,6 +31,7 @@ import { clearProtectedPanelsForConnection } from "@/lib/dockview";
 import type { ConnectionProfile, DeleteProfilesReport } from "@/types";
 import { isDatabaseViewOf } from "@/lib/connectionLabel";
 import { isMissingPassword } from "@/lib/db/driver";
+import { ensureVpnCredentials } from "@/lib/vpn/credentials";
 import {
   askForPassword,
   rememberAskedPassword,
@@ -176,6 +177,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     if (get().connecting.has(id)) return;
     set((s) => ({ connecting: new Set(s.connecting).add(id) }));
     try {
+      // A VPN that signs in with a username and has none stored is asked for
+      // here, before the connect, rather than failing it (ADR #149).
+      const vpn = get().profiles.find((p) => p.id === id)?.vpn;
+      if (vpn) await ensureVpnCredentials(vpn);
       try {
         await api.connect(id, password, sshSecret);
       } catch (e) {
