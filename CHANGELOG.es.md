@@ -130,6 +130,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Cambiado
 
+- **El instalador de Windows lleva los colores y el logo de la app.** El
+  asistente de instalación era el gris de serie de NSIS. Sus páginas de
+  bienvenida y de fin muestran ahora una barra lateral en el azul marino del
+  tema por defecto con el logotipo de HuginnDB sobre la trama de puntos de la
+  app en el azul de la marca; el resto de páginas lleva la H a la derecha de
+  la cabecera, y el icono del propio instalador es el de la app.
+  Los bitmaps se generan desde `brand/` con `scripts/installer-art.ps1` y
+  van en el repositorio. Las páginas mantienen a propósito el fondo claro de
+  NSIS: sobre uno oscuro, Windows pinta en negro las casillas de la página
+  final pida el color que pida el instalador.
+
 - **Túneles SSH: una vista de base de datos retiene el túnel de su conexión,
   no solo su puerto.** Una base de datos expandida en una conexión con túnel
   viaja por el túnel de esa conexión, y antes solo recibía el puerto local al

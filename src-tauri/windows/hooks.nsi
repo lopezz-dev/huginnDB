@@ -1,6 +1,12 @@
 ; Custom NSIS installer hooks for HuginnDB (see tauri.conf.json's
 ; bundle.windows.nsis.installerHooks).
 ;
+; Put the header bitmap (the H mark, see scripts/installer-art.ps1) at the
+; header's right, where branded wizards keep it, instead of the Modern UI's
+; default left. This file is included before the Modern UI reads its
+; interface settings, so defining it here is enough.
+!define MUI_HEADERIMAGE_RIGHT
+
 ; NSIS_HOOK_PREINSTALL runs before Tauri's generated installer copies any
 ; files, sets registry values, or creates shortcuts. Tauri's own template
 ; already knows how to close a running instance of the main `huginndb.exe`
