@@ -137,5 +137,15 @@ fn agent_path() -> AppResult<PathBuf> {
             path.display()
         )));
     }
+    // A development build carries the empty placeholder `build.rs` creates
+    // (ADR #150): name the way out instead of the operating system's "not a
+    // valid application".
+    if path.metadata().map(|m| m.len() == 0).unwrap_or(false) {
+        return Err(AppError::Vpn(format!(
+            "{} is the empty placeholder of a development build; build the agent \
+             (src-tauri/vpn-agent) and point {PATH_VAR} at it",
+            path.display()
+        )));
+    }
     Ok(path)
 }

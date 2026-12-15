@@ -57,6 +57,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   - El conector MCP por sí solo no levanta una VPN: pide abrir la aplicación,
     y con la aplicación abierta y el puente activo usa su sesión. Diseño:
     ADR #149.
+- **VPN, cuarta pieza: el instalador incluye el agente** (#373). `huginndb-vpn`
+  se instala junto a HuginnDB en Windows, Linux y macOS, con los textos de
+  licencia del código que contiene (OpenVPN 3 bajo MPL-2.0, OpenSSL y el
+  resto) en `licenses/huginndb-vpn/`. Las pantallas para usarlo llegan
+  después.
+  - Al actualizar HuginnDB se cierra un agente que aún se esté apagando, para
+    que un fichero en uso no bloquee la actualización.
+  - Contribuidores: un clon o un worktree nuevo compila sin crear a mano los
+    ficheros provisionales de los programas auxiliares; los escribe
+    `build.rs`, y un release se niega a empaquetar uno que siga vacío. Las
+    librerías de C/C++ del agente se compilan una vez y CI y los releases
+    las reutilizan desde una caché. Diseño: ADR #150.
 
 ### Corregido
 

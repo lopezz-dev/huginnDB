@@ -30,6 +30,8 @@ pnpm tauri:dev
 
 That launches the Tauri shell with HMR for the React frontend and `cargo` rebuilds for the Rust backend.
 
+The installer ships two helper programs next to the app, the MCP connector (`huginndb-mcp`) and the VPN agent (`huginndb-vpn`), and `tauri-build` refuses to compile without a file for each in `src-tauri/binaries/`. You do not create them: `src-tauri/build.rs` writes empty placeholders when they are missing (ADR #150). A development build therefore carries no working agent; see below to try a VPN.
+
 ### The VPN agent (only if you work on it)
 
 `src-tauri/vpn-agent` builds `huginndb-vpn`, the helper process that runs a VPN session (ADR #147). It is **not** in the Cargo workspace, so building or testing the app never compiles it, and you need none of the following unless you change it.
@@ -42,6 +44,9 @@ That launches the Tauri shell with HMR for the React frontend and `cargo` rebuil
 export VCPKG_ROOT=/path/to/vcpkg
 cargo test --manifest-path src-tauri/vpn-agent/Cargo.toml
 ```
+
+- **To use a VPN from a development build**, build the agent (`cargo build --manifest-path src-tauri/vpn-agent/Cargo.toml`) and start the app with `HUGINNDB_VPN_PATH` pointing at `src-tauri/vpn-agent/target/debug/huginndb-vpn[.exe]`; otherwise the app finds the empty placeholder and says so.
+- **The licence texts the installer ships** with the agent are `src-tauri/vpn-agent/LICENSES.txt`, generated from what the build installed. After changing `vcpkg.json`'s baseline, the OpenVPN submodule or smoltcp, build the agent and run `node scripts/vpn-agent-licenses.mjs`; CI fails while the committed file is out of date.
 
 ## Project layout
 

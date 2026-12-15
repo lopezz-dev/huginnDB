@@ -39,6 +39,8 @@ on:
 
 permissions:
   contents: write
+  # The VPN agent's vcpkg binary cache, as in release.yml (ADR #150).
+  packages: write
 
 jobs:
   build:
@@ -59,6 +61,8 @@ jobs:
           # Build the branch/commit the maintainer asked for; fall back to
           # whatever branch this dispatch was started from.
           ref: ${{ github.event.inputs.ref || github.ref }}
+          # The VPN agent compiles the OpenVPN 3 core from its submodule.
+          submodules: true
 
       # Same check as release.yml, for the same reason: a canary nobody's
       # updater can verify is a canary nobody can update to.
@@ -167,6 +171,16 @@ jobs:
           else
             cp src-tauri/target/release/huginndb-mcp "src-tauri/binaries/huginndb-mcp-${triple}"
           fi
+
+      # The VPN agent, for a ref that ships it (1.41 on). A local action, unlike
+      # the step above, so it is guarded: an older ref has no such action and no
+      # agent in its externalBin, and builds as it always did.
+      - name: Build and stage the huginndb-vpn agent
+        if: hashFiles('.github/actions/vpn-agent/action.yml') != ''
+        uses: ./.github/actions/vpn-agent
+        with:
+          mode: build
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       # Wipe the previous rolling canary release + tag so the channel holds only
       # the newest build's assets (installer filenames carry the version, so

@@ -117,6 +117,8 @@ The tag is `vX.Y.Z` — no stray dot (`v.1.19.0` exists in history by mistake) �
 
 If a build leg fails, do not re-tag or force-push: fix it as a normal change and decide what to do with the tag afterwards.
 
+Each leg also builds the VPN agent (`huginndb-vpn`, ADR #147) and checks that both helper programs it stages are real files, not the empty placeholders `build.rs` creates for development (ADR #150). The agent's C/C++ libraries come from the vcpkg binary cache in the repository's GitHub Packages, which CI fills; a release that finds a port missing builds it from source (5–15 minutes) and uploads it. The installer carries the agent's licence texts under `licenses/huginndb-vpn/`.
+
 ## What happens on the user's side
 
 - At launch, the app calls `latest.json` at the URL configured in `tauri.conf.json` → `plugins.updater.endpoints`.

@@ -40,7 +40,11 @@
     "createUpdaterArtifacts": true,
     "targets": ["nsis", "deb", "appimage", "rpm", "app", "dmg"],
     "license": "MIT",
-    "externalBin": ["binaries/huginndb-mcp"],
+    "externalBin": ["binaries/huginndb-mcp", "binaries/huginndb-vpn"],
+    "resources": {
+      "vpn-agent/THIRD_PARTY.md": "licenses/huginndb-vpn/THIRD_PARTY.md",
+      "vpn-agent/LICENSES.txt": "licenses/huginndb-vpn/LICENSES.txt"
+    },
     "windows": {
       "nsis": {
         "installerHooks": "./windows/hooks.nsi"

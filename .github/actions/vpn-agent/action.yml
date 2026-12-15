@@ -1,0 +1,102 @@
+name: Set up and build the huginndb-vpn agent
+description: >
+  Prepares vcpkg with a binary cache in GitHub Packages for the VPN agent's
+  C/C++ libraries (`setup`), and optionally builds the agent in release mode
+  and stages it where `bundle.externalBin` expects it (`build`). ADR #150.
+
+# Why a binary cache and not actions/cache (ADR #150): a release runs on a
+# tag, and a tag run can read only caches saved on its own ref or the default
+# branch, never develop's. Every release would rebuild OpenSSL and the rest
+# from source, 5-15 minutes a platform. vcpkg's NuGet provider keeps each
+# built port in this repository's GitHub Packages, where CI on develop, pull
+# requests and releases all read it, and whichever run builds a port first
+# uploads it. A failed upload (a fork's read-only token) is a warning in
+# vcpkg's output, not a failed build.
+#
+# The vcpkg commit is read from `builtin-baseline` in vcpkg.json, so the
+# manifest is the only place it is written down.
+
+inputs:
+  mode:
+    description: "`setup` (vcpkg and its cache) or `build` (also the agent, staged)."
+    required: true
+  token:
+    description: "A token with packages:write (the workflow's GITHUB_TOKEN)."
+    required: true
+
+outputs:
+  binary:
+    description: "Path to the staged agent. Only set in `build` mode."
+    value: ${{ steps.build.outputs.binary }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the mode
+      if: inputs.mode != 'setup' && inputs.mode != 'build'
+      shell: bash
+      run: |
+        echo "::error::Unknown mode '${{ inputs.mode }}' (expected setup or build)."
+        exit 1
+
+    # vcpkg runs nuget.exe through mono outside Windows. ubuntu-22.04 images
+    # carry it; ubuntu-24.04 and the macOS images do not.
+    - name: Install mono
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        if command -v mono >/dev/null; then exit 0; fi
+        if [ "$RUNNER_OS" = macOS ]; then
+          brew install mono
+        else
+          sudo apt-get update -qq && sudo apt-get install -y -qq mono-complete
+        fi
+
+    - name: Install vcpkg and its binary cache
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        OWNER: ${{ github.repository_owner }}
+      run: |
+        set -euo pipefail
+        baseline="$(sed -n 's/.*"builtin-baseline": *"\([0-9a-f]\{40\}\)".*/\1/p' src-tauri/vpn-agent/vcpkg.json)"
+        if [ -z "$baseline" ]; then
+          echo "::error::No builtin-baseline in src-tauri/vpn-agent/vcpkg.json."
+          exit 1
+        fi
+        root="$RUNNER_TEMP/vcpkg"
+        git clone --quiet https://github.com/microsoft/vcpkg.git "$root"
+        git -C "$root" checkout --quiet "$baseline"
+        if [ "$RUNNER_OS" = Windows ]; then
+          "$root/bootstrap-vcpkg.bat" -disableMetrics
+          nuget() { "$("$root/vcpkg.exe" fetch nuget | tail -n 1 | tr -d '\r')" "$@"; }
+        else
+          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          nuget() { mono "$("$root/vcpkg" fetch nuget | tail -n 1)" "$@"; }
+        fi
+        feed="https://nuget.pkg.github.com/${OWNER}/index.json"
+        nuget sources add -Source "$feed" -StorePasswordInClearText \
+          -Name GitHubPackages -UserName "$OWNER" -Password "$TOKEN" >/dev/null
+        nuget setapikey "$TOKEN" -Source "$feed" >/dev/null
+        {
+          echo "VCPKG_ROOT=$root"
+          echo "VCPKG_BINARY_SOURCES=clear;nuget,${feed},readwrite"
+        } >> "$GITHUB_ENV"
+
+    - name: Build and stage huginndb-vpn
+      id: build
+      if: inputs.mode == 'build'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cargo build --release --locked --manifest-path src-tauri/vpn-agent/Cargo.toml
+        triple="$(rustc -Vv | sed -n 's/^host: //p')"
+        exe=""; [ "$RUNNER_OS" = Windows ] && exe=".exe"
+        built="src-tauri/vpn-agent/target/release/huginndb-vpn${exe}"
+        staged="src-tauri/binaries/huginndb-vpn-${triple}${exe}"
+        mkdir -p src-tauri/binaries
+        # rm, then cp: cp onto an existing placeholder keeps its mode and
+        # would ship an agent that is not executable (ADR #22).
+        rm -f "$staged"
+        cp "$built" "$staged"
+        echo "binary=$staged" >> "$GITHUB_OUTPUT"
