@@ -91,6 +91,25 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   - La barra de estado muestra las VPN activas, con su dirección, y permite
     desconectar una. Una VPN que se cae avisa de que está reconectando, y
     vuelve a avisar cuando se recupera o si termina.
+- **Conector MCP: la IA sabe de antemano lo que le permite la política
+  gestionada.** `list_connections` informaba de la política de escritura MCP
+  de cada conexión, pero no de lo que la política de la organización recorta
+  dentro de ella: menos operaciones, ninguna consulta libre bajo una regla que
+  nombra bases o tablas, ni Pulse ni las herramientas de sesiones sin
+  `monitor`, o solo algunas columnas al escribir. El modelo lo descubría
+  probando, y cada llamada rechazada era un turno que pagaba la persona.
+  - `list_connections` añade `policy_limits` a las conexiones que la política
+    recorta: `can` (las operaciones que quedan al aplicar las dos políticas),
+    `free_queries` (`"none"` o `"mongo_reads"`) y `monitor: false`.
+  - `describe_table` añade `policy_limits` para la relación: `can` y
+    `writable_columns`, las columnas que `insert_row` y `update_cell` pueden
+    escribir cuando no son todas.
+  - Si la política no recorta nada no se añade nada, así que un equipo sin
+    política no gasta tokens en esto. Ningún campo existente cambia.
+  - Los campos son orientativos: cada petición se sigue comprobando con las
+    dos políticas. Cada respuesta sale de la misma comprobación que juzga la
+    petición, y ninguna nombra los patrones de una regla, su lista `deny` ni
+    una tabla oculta. Ver `docs/MCP.md`.
 
 ### Corregido
 

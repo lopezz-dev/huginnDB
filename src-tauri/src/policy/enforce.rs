@@ -623,28 +623,183 @@ pub(super) fn connection_access(
         database: database_of(id, profile),
         subject,
     };
+    let decided = decide_connection(&ctx, id);
+    ConnectionAccess {
+        id: id.to_string(),
+        managed: !ctx.is_unmanaged(),
+        visible: decided.refusal.is_none(),
+        free_sql: decided.free_sql,
+        free_read: decided.free_read,
+        verbs: verb_names(decided.grant.verbs),
+        export: decided.grant.export,
+        monitor: decided.monitor,
+        columns: ctx.database_columns().unwrap_or_default(),
+        reason: decided.refusal,
+    }
+}
+
+/// The connection-level decision [`connection_access`] and [`ai_access`]
+/// share, so a person's locked controls and what the MCP connector tells the
+/// AI cannot be computed two ways.
+struct ConnectionDecision {
+    refusal: Option<String>,
+    grant: Grant,
+    free_sql: bool,
+    free_read: bool,
+    monitor: bool,
+}
+
+fn decide_connection(ctx: &Ctx<'_>, id: &str) -> ConnectionDecision {
     let refusal = ctx.decide(&Need::Endpoint).err().or_else(|| {
         crate::state::split_database_view(id)
             .and_then(|(_, db)| ctx.decide(&Need::Database(db.to_string())).err())
     });
-    let grant = if refusal.is_some() {
-        Grant::default()
-    } else {
-        ctx.database_grant().unwrap_or_else(full_grant)
-    };
-    ConnectionAccess {
-        id: id.to_string(),
-        managed: !ctx.is_unmanaged(),
-        visible: refusal.is_none(),
-        free_sql: refusal.is_none() && !ctx.free_sql_blocked(),
-        free_read: refusal.is_none() && !ctx.free_read_blocked(),
-        verbs: verb_names(grant.verbs),
-        export: grant.export,
+    let open = refusal.is_none();
+    ConnectionDecision {
+        grant: if open {
+            ctx.database_grant().unwrap_or_else(full_grant)
+        } else {
+            Grant::default()
+        },
+        free_sql: open && !ctx.free_sql_blocked(),
+        free_read: open && !ctx.free_read_blocked(),
         // Server-wide, so not the per-database grant.
-        monitor: refusal.is_none() && ctx.decide(&Need::Monitor).is_ok(),
-        columns: ctx.database_columns().unwrap_or_default(),
-        reason: refusal,
+        monitor: open && ctx.decide(&Need::Monitor).is_ok(),
+        refusal,
     }
+}
+
+/// What the managed policy lets the AI do on one connection — what the MCP
+/// connector shows in `list_connections` so a model does not try what it
+/// will be refused. Advisory: `enforce` still decides every request.
+///
+/// `None` when no policy is in force on this machine. Verbs are an upper
+/// bound over the connection's own database, as [`ConnectionAccess::verbs`]
+/// is: one relation may allow less ([`ai_relation_access`]).
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiAccess {
+    pub verbs: Verbs,
+    /// Free text of any kind, writes included.
+    pub free_sql: bool,
+    /// A free-text read; wider than `free_sql` on MongoDB only (ADR #145).
+    pub free_read: bool,
+    /// Pulse, server sessions, users and privileges.
+    pub monitor: bool,
+}
+
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+impl AiAccess {
+    /// A pending or broken policy: nothing at all.
+    const NOTHING: AiAccess = AiAccess {
+        verbs: Verbs::NONE,
+        free_sql: false,
+        free_read: false,
+        monitor: false,
+    };
+}
+
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+pub fn ai_access(state: &AppState, profile: &ConnectionProfile) -> Option<AiAccess> {
+    let doc = match active(state, Subject::Ai) {
+        Ok(None) => return None,
+        Ok(Some(doc)) => doc,
+        Err(_) => return Some(AiAccess::NOTHING),
+    };
+    let ctx = Ctx {
+        doc: &doc,
+        user: current_user(),
+        profile: Some(profile),
+        database: database_of(&profile.id, Some(profile)),
+        subject: Subject::Ai,
+    };
+    let decided = decide_connection(&ctx, &profile.id);
+    Some(AiAccess {
+        verbs: decided.grant.verbs,
+        free_sql: decided.free_sql,
+        free_read: decided.free_read,
+        monitor: decided.monitor,
+    })
+}
+
+/// What the managed policy lets the AI do on one relation, with the columns
+/// it may write resolved against the relation's real `columns` — names, never
+/// the rule's patterns, so nothing a rule hides is spelled out. `None` when no
+/// policy is in force.
+///
+/// Every answer is asked of [`require`], the function [`enforce`] runs on each
+/// AI request, verb by verb and column by column: what this says the AI may
+/// do and what a request is then allowed cannot come from two computations.
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiRelationAccess {
+    pub verbs: Verbs,
+    /// The columns an insert may give a value to, when that is fewer than all
+    /// of them; `None` when every column is allowed or `insert` is not.
+    pub insert_columns: Option<Vec<String>>,
+    /// The same for an update.
+    pub update_columns: Option<Vec<String>>,
+}
+
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+pub fn ai_relation_access(
+    state: &AppState,
+    connection_id: &str,
+    schema: Option<&str>,
+    name: &str,
+    columns: &[String],
+) -> Option<AiRelationAccess> {
+    match active(state, Subject::Ai) {
+        Ok(None) => return None,
+        Ok(Some(_)) => {}
+        Err(_) => {
+            return Some(AiRelationAccess {
+                verbs: Verbs::NONE,
+                insert_columns: None,
+                update_columns: None,
+            })
+        }
+    }
+    let allows = |need: Need| require(state, connection_id, &need, Subject::Ai).is_ok();
+    let verbs = [
+        Verbs::SELECT,
+        Verbs::INSERT,
+        Verbs::UPDATE,
+        Verbs::DELETE,
+        Verbs::DDL,
+    ]
+    .into_iter()
+    .filter(|&verb| {
+        allows(Need::Relation {
+            schema: schema.map(str::to_string),
+            name: name.to_string(),
+            verbs: verb,
+        })
+    })
+    .fold(Verbs::NONE, |all, v| all | v);
+    let writable = |verb: Verbs| -> Option<Vec<String>> {
+        if !verbs.contains(verb) {
+            return None;
+        }
+        let allowed: Vec<String> = columns
+            .iter()
+            .filter(|c| {
+                allows(Need::Columns {
+                    schema: schema.map(str::to_string),
+                    name: name.to_string(),
+                    verb,
+                    columns: vec![(*c).clone()],
+                })
+            })
+            .cloned()
+            .collect();
+        (allowed.len() < columns.len()).then_some(allowed)
+    };
+    Some(AiRelationAccess {
+        insert_columns: writable(Verbs::INSERT),
+        update_columns: writable(Verbs::UPDATE),
+        verbs,
+    })
 }
 
 /// [`RelationAccess`] for each `(schema, name)`, for the person using the app.

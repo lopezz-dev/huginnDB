@@ -84,6 +84,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The status bar shows the VPNs that are up, with their address, and can
     disconnect one. A VPN that drops says it is reconnecting, and says so
     again when it is back or if it ends.
+- **MCP connector: the AI is told up front what the managed policy lets it
+  do.** `list_connections` reported each connection's own MCP write policy,
+  but not what the organization's policy narrows within it: fewer operations,
+  no free-form queries under a rule that names databases or tables, no Pulse
+  or session tools without `monitor`, only some columns for a write. A model
+  found that out by trying, and each refused call was a turn the person paid
+  for.
+  - `list_connections` adds `policy_limits` to a connection the policy
+    narrows: `can` (the operations left once both policies apply),
+    `free_queries` (`"none"` or `"mongo_reads"`) and `monitor: false`.
+  - `describe_table` adds `policy_limits` for the relation: `can`, and
+    `writable_columns`, the columns `insert_row` and `update_cell` may write
+    when that is not all of them.
+  - Nothing is added where the policy narrows nothing, so a machine without
+    one pays no tokens for it. No existing field changes.
+  - The fields are advisory: every request is still checked by both policies.
+    Each answer comes from the same check that judges the request, and none
+    names a rule's patterns, its `deny` list or a hidden table. See
+    `docs/MCP.md`.
 
 ### Fixed
 

@@ -46,6 +46,7 @@
 //!   setting that chose it.
 
 pub mod delegate;
+mod permissions;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -2384,7 +2385,12 @@ impl Huginn {
                       (name, profile id, driver, host, database, whether a \
                       pool is currently open, the MCP write policy in \
                       force: read-only / data / full, and max_rows: the \
-                      most rows one call returns). Every other tool \
+                      most rows one call returns). When your organization's \
+                      policy narrows that, `policy_limits` says how — `can`: \
+                      the operations left; `free_queries`: \"none\" (table \
+                      tools only) or \"mongo_reads\"; `monitor: false`: the \
+                      Pulse, session and user tools are refused — so do not \
+                      try what it rules out. Every other tool \
                       accepts either the name or the id; prefer the name. \
                       An empty list means the user has not exposed any \
                       connection yet — they do that in HuginnDB under \
@@ -2412,6 +2418,11 @@ impl Huginn {
             /// way every read tool resolves it — so a model can size a query
             /// (or page) before it runs one rather than after it is cut.
             max_rows: u32,
+            /// What the managed policy narrows beyond `write_policy`, so a
+            /// model does not spend a call on what it will be refused.
+            /// Absent when it narrows nothing (see `permissions`).
+            #[serde(skip_serializing_if = "Option::is_none")]
+            policy_limits: Option<permissions::ConnectionLimits>,
         }
         let active: HashSet<String> = self.state.connections.read().ids().into_iter().collect();
         // Collect the allowed ids first, then resolve each policy through
@@ -2427,8 +2438,13 @@ impl Huginn {
             .collect();
         let conns: Vec<Conn> = ids
             .into_iter()
-            .map(|p| Conn {
-                write_policy: self.write_policy(&p.id).label(),
+            .map(|p| (self.write_policy(&p.id), p))
+            .map(|(write, p)| Conn {
+                policy_limits: permissions::connection_limits(
+                    crate::policy::ai_access(&self.state, &p),
+                    write,
+                ),
+                write_policy: write.label(),
                 max_rows: self.row_cap(&p.id).rows,
                 id: p.id.clone(),
                 name: p.name.clone(),
@@ -2499,7 +2515,11 @@ impl Huginn {
                       what the view returns and comes back empty when that \
                       does not finish quickly, and `indexes` is always empty \
                       (a view has none of its own) — `view` is the reliable \
-                      half there."
+                      half there. When your organization's policy narrows \
+                      what you may do on this relation, `policy_limits` says \
+                      so: `can` (the operations left) and `writable_columns` \
+                      (the columns `insert_row` may set and `update_cell` may \
+                      change, when not all)."
     )]
     async fn describe_table(
         &self,
@@ -2512,17 +2532,38 @@ impl Huginn {
             table,
             database,
         } = a;
-        self.read_tool(
-            &connection_id,
-            schema.as_deref(),
-            database.as_deref(),
-            |connection_id| BridgeRequest::GetTableStructure {
-                connection_id,
-                schema: schema.clone(),
-                table,
-            },
-        )
-        .await
+        self.ensure_connected(&connection_id)
+            .await
+            .map_err(to_err)?;
+        let target = self
+            .resolve_target(&connection_id, schema.as_deref(), database.as_deref())
+            .await?;
+        let mut out = self
+            .call(
+                BridgeRequest::GetTableStructure {
+                    connection_id: target.clone(),
+                    schema: schema.clone(),
+                    table: table.clone(),
+                },
+                false,
+            )
+            .await
+            .map_err(to_err)?;
+        // What the policy lets the AI write here, decided against the same
+        // id, schema and name the structure request was just allowed on.
+        let columns = permissions::column_names(&out);
+        let limits = permissions::relation_limits(
+            crate::policy::ai_relation_access(
+                &self.state,
+                &target,
+                schema.as_deref(),
+                &table,
+                &columns,
+            ),
+            self.write_policy(&connection_id),
+        );
+        permissions::attach(&mut out, limits);
+        ok_json(&out)
     }
 
     #[tool(
@@ -5149,6 +5190,214 @@ mod tests {
         assert!(refused.starts_with(crate::error::LOCKED_TAG), "{refused}");
         if let Some(listing) = listing {
             assert!(listing.starts_with(crate::error::LOCKED_TAG), "{listing}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // What `list_connections` and `describe_table` announce must be what is
+    // then enforced, for every pairing of a managed policy and a write policy
+    // -----------------------------------------------------------------------
+
+    const MATRIX_VERBS: [(Verbs, &str); 5] = [
+        (Verbs::SELECT, "select"),
+        (Verbs::INSERT, "insert"),
+        (Verbs::UPDATE, "update"),
+        (Verbs::DELETE, "delete"),
+        (Verbs::DDL, "ddl"),
+    ];
+
+    /// A sidecar whose one SQLite connection has `write` as its MCP write
+    /// policy, under a managed policy giving the running account one rule
+    /// over every server with `rule` spliced into it. `None` when the account
+    /// has no name to assign a role to (an exotic CI runner).
+    fn huginn_under_policy(id: &str, write: McpWritePolicy, rule: &str) -> Option<Huginn> {
+        let user = crate::policy::current_user();
+        if user.is_empty() {
+            return None;
+        }
+        let text = format!(
+            r#"{{ "version": 1, "defaultRole": "none", "users": {{ {user:?}: "r" }},
+                 "roles": {{ "none": {{}}, "r": {{ "rules": [{{ "endpoint": "*", {rule} }}] }} }} }}"#
+        );
+        let (doc, _) = crate::policy::model::PolicyDoc::parse(&text).expect("test policy parses");
+        let huginn = huginn_with_policy(id, write, false);
+        *huginn.state.policy.write() = crate::policy::PolicyState::Active {
+            doc: Arc::new(doc),
+            source: "test".into(),
+            warnings: Vec::new(),
+        };
+        Some(huginn)
+    }
+
+    /// The verbs a `policy_limits` JSON says are left, or what `write`
+    /// promises when it has no `can`.
+    fn announced(limits: &serde_json::Value, write: McpWritePolicy) -> Verbs {
+        match limits.get("can").and_then(|c| c.as_array()) {
+            None => write.verbs(),
+            Some(can) => MATRIX_VERBS
+                .iter()
+                .filter(|(_, n)| can.iter().any(|c| c == n))
+                .fold(Verbs::NONE, |all, (v, _)| all | *v),
+        }
+    }
+
+    fn as_json<T: serde::Serialize>(v: Option<T>) -> serde_json::Value {
+        serde_json::to_value(v).unwrap()
+    }
+
+    #[test]
+    fn what_a_connection_announces_is_what_is_enforced() {
+        use crate::policy::{require, Need, Subject};
+        let ai_sets = [
+            r#""ai": ["select"]"#,
+            r#""ai": ["select", "insert", "update"]"#,
+            r#""ai": ["select", "insert", "update", "delete", "ddl", "monitor"]"#,
+        ];
+        let human = r#""human": ["select", "insert", "update", "delete", "ddl", "monitor"]"#;
+        for ai in ai_sets {
+            for write in [
+                McpWritePolicy::ReadOnly,
+                McpWritePolicy::Data,
+                McpWritePolicy::Full,
+            ] {
+                let id = "t-matrix-conn";
+                let Some(huginn) = huginn_under_policy(id, write, &format!("{human}, {ai}")) else {
+                    return;
+                };
+                let profile = huginn.state.profiles.read()[0].clone();
+                let limits = as_json(permissions::connection_limits(
+                    crate::policy::ai_access(&huginn.state, &profile),
+                    write,
+                ));
+                let said = announced(&limits, write);
+                for (verb, name) in MATRIX_VERBS {
+                    let allowed = huginn.require_verbs(id, verb).is_ok()
+                        && require(&huginn.state, id, &Need::FreeSql(verb), Subject::Ai).is_ok();
+                    assert_eq!(
+                        said.contains(verb),
+                        allowed,
+                        "{ai} × {write:?}: {name} ({limits})"
+                    );
+                }
+                let monitor = require(&huginn.state, id, &Need::Monitor, Subject::Ai).is_ok();
+                assert_eq!(
+                    limits.get("monitor").is_none(),
+                    monitor,
+                    "{ai} × {write:?}: monitor"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_scoped_rule_announces_no_free_queries_and_is_held_to_it() {
+        use crate::policy::{require, Need, Subject};
+        let id = "t-matrix-scoped";
+        let Some(huginn) = huginn_under_policy(
+            id,
+            McpWritePolicy::Full,
+            r#""relations": { "allow": ["invoices"] },
+               "human": ["select", "insert"], "ai": ["select", "insert"]"#,
+        ) else {
+            return;
+        };
+        let profile = huginn.state.profiles.read()[0].clone();
+        let limits = as_json(permissions::connection_limits(
+            crate::policy::ai_access(&huginn.state, &profile),
+            McpWritePolicy::Full,
+        ));
+        assert_eq!(limits["free_queries"], "none", "{limits}");
+        assert!(require(
+            &huginn.state,
+            id,
+            &Need::FreeSql(Verbs::SELECT),
+            Subject::Ai
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn what_a_relation_announces_is_what_is_enforced() {
+        use crate::policy::{require, Need, Subject};
+        let columns: Vec<String> = ["id", "number", "total", "secret"]
+            .map(String::from)
+            .to_vec();
+        for write in [
+            McpWritePolicy::ReadOnly,
+            McpWritePolicy::Data,
+            McpWritePolicy::Full,
+        ] {
+            let id = "t-matrix-rel";
+            let Some(huginn) = huginn_under_policy(
+                id,
+                write,
+                r#""relations": { "allow": ["invoices"] },
+                   "human": ["select", "insert", "update", "delete"],
+                   "ai": ["select", "insert", "update"],
+                   "columns": { "insert": ["number", "tot*"], "update": ["number"] }"#,
+            ) else {
+                return;
+            };
+            for table in ["invoices", "payroll"] {
+                let limits = as_json(permissions::relation_limits(
+                    crate::policy::ai_relation_access(&huginn.state, id, None, table, &columns),
+                    write,
+                ));
+                let said = announced(&limits, write);
+                for (verb, name) in MATRIX_VERBS {
+                    let allowed = huginn.require_verbs(id, verb).is_ok()
+                        && require(
+                            &huginn.state,
+                            id,
+                            &Need::Relation {
+                                schema: None,
+                                name: table.into(),
+                                verbs: verb,
+                            },
+                            Subject::Ai,
+                        )
+                        .is_ok();
+                    assert_eq!(
+                        said.contains(verb),
+                        allowed,
+                        "{table} × {write:?}: {name} ({limits})"
+                    );
+                }
+                for (verb, key) in [(Verbs::INSERT, "insert"), (Verbs::UPDATE, "update")] {
+                    if !said.contains(verb) {
+                        continue;
+                    }
+                    let listed = limits["writable_columns"][key].as_array().cloned();
+                    for column in &columns {
+                        let allowed = require(
+                            &huginn.state,
+                            id,
+                            &Need::Columns {
+                                schema: None,
+                                name: table.into(),
+                                verb,
+                                columns: vec![column.clone()],
+                            },
+                            Subject::Ai,
+                        )
+                        .is_ok();
+                        let announced = listed
+                            .as_ref()
+                            .is_none_or(|l| l.iter().any(|c| c == column.as_str()));
+                        assert_eq!(announced, allowed, "{table} × {write:?}: {key} {column}");
+                    }
+                }
+            }
+            // Nothing a rule hides is spelled out: no patterns, no other table.
+            let invoices = as_json(permissions::relation_limits(
+                crate::policy::ai_relation_access(&huginn.state, id, None, "invoices", &columns),
+                write,
+            ))
+            .to_string();
+            assert!(
+                !invoices.contains("tot*") && !invoices.contains("payroll"),
+                "{invoices}"
+            );
         }
     }
 
