@@ -107,6 +107,7 @@ import { runGridSizing } from "@/lib/grid/gridSizing";
 import { sqliteFileLabel } from "@/lib/connectionLabel";
 import { useBridge } from "@/lib/bridges/useBridge";
 import { startPolicyBridge } from "@/lib/bridges/policy-bridge";
+import { requestCloseTabs } from "@/lib/tabs/closeTabs";
 
 export default function App() {
   const profiles = useConnections((s) => s.profiles);
@@ -501,11 +502,12 @@ export default function App() {
         const target = useTabs.getState().queryTargetFor(selected);
         if (target) openQueryTab(target);
       },
+      // Both ask first when a closing tab holds unsaved work (ADR #153).
       closeTab: () => {
-        const tabs = useTabs.getState();
-        if (tabs.activeId) tabs.close(tabs.activeId);
+        const { activeId } = useTabs.getState();
+        if (activeId) void requestCloseTabs("one", activeId);
       },
-      closeAllTabs: () => useTabs.getState().closeAll(),
+      closeAllTabs: () => void requestCloseTabs("all"),
       togglePinTab: () => {
         const tabs = useTabs.getState();
         const active = tabs.tabs.find((t) => t.id === tabs.activeId);

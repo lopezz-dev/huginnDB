@@ -29,6 +29,9 @@ interface Props {
   sql: string;
   connectionId: string | null;
   existing?: SavedQuery | null;
+  /** Called with the SQL that was saved — a query tab records it as its
+   *  saved baseline, so closing it asks nothing until it changes (ADR #153). */
+  onSaved?: (sql: string) => void;
 }
 
 export function SaveQueryDialog({
@@ -37,6 +40,7 @@ export function SaveQueryDialog({
   sql,
   connectionId,
   existing,
+  onSaved,
 }: Props) {
   const { t } = useTranslation();
   const add = useSavedQueries((s) => s.add);
@@ -86,6 +90,7 @@ export function SaveQueryDialog({
       });
       notify.success(t("saveQuery.savedToast", { name: saved.name }));
     }
+    onSaved?.(sql);
     onOpenChange(false);
   }
 

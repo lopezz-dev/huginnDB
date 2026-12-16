@@ -117,6 +117,7 @@ import type { PaletteCommand } from "@/lib/commandPalette/types";
 import type { TabKind } from "@/types";
 import { SUPPORTED_LANGUAGES } from "@/lib/i18n";
 import { openQueryTab } from "@/lib/tabs/openQueryTab";
+import { requestCloseTabs } from "@/lib/tabs/closeTabs";
 
 /** Icon per tab kind, mirroring `TabSwitcher`'s map. */
 const TAB_ICON: Record<TabKind, React.ReactNode> = {
@@ -373,7 +374,7 @@ export function useCommands(enabled: boolean): PaletteCommand[] {
           detail: activeTab.title,
           keywords: "close tab cerrar pestaña",
           icon: <X className="h-4 w-4" />,
-          run: () => useTabs.getState().close(activeTab.id),
+          run: () => void requestCloseTabs("one", activeTab.id),
         },
         {
           id: "action:toggle-pin-tab",
@@ -402,7 +403,7 @@ export function useCommands(enabled: boolean): PaletteCommand[] {
         label: t("commandPalette.closeAllTabs"),
         keywords: "close all tabs cerrar todas pestañas",
         icon: <X className="h-4 w-4" />,
-        run: () => useTabs.getState().closeAll(),
+        run: () => void requestCloseTabs("all"),
       });
     }
     if (active.size > 0) {
@@ -584,7 +585,7 @@ export function useCommands(enabled: boolean): PaletteCommand[] {
         run: () => useTabs.getState().setActive(tab.id),
         alt: {
           hintKey: "commandPalette.hintCloseTab",
-          run: () => useTabs.getState().close(tab.id),
+          run: () => void requestCloseTabs("one", tab.id),
         },
       });
     }

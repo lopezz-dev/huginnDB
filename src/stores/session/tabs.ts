@@ -11,6 +11,7 @@ import { create } from "zustand";
 import { isDatabaseViewOf, tableTabTitle } from "@/lib/connectionLabel";
 import type { AppTab, ConnectionProfile, TabViewState } from "@/types";
 import { shortId } from "@/lib/utils";
+import { hashText } from "@/lib/tabs/queryBaseline";
 
 interface TabsState {
   tabs: AppTab[];
@@ -45,6 +46,10 @@ interface TabsState {
   setPinned: (id: string, pinned: boolean) => void;
   /** Update the in-memory SQL of a query tab. */
   updateQuery: (id: string, query: string) => void;
+  /** Record `text` (the tab's current text when omitted) as a query/script
+   *  tab's saved baseline, so closing it asks nothing until it changes again
+   *  (ADR #153). */
+  markSaved: (id: string, text?: string) => void;
   /**
    * Record a table tab's committed filters / sort / search so they persist with
    * the tab (#112). Called by `TableDataTab` on each committed change; a no-op
@@ -75,6 +80,77 @@ interface TabsState {
 
 function genId() {
   return shortId();
+}
+
+type TabList = Pick<TabsState, "tabs" | "activeId">;
+
+/** One of the user's ways of closing tabs, by name. */
+export type CloseOp = "one" | "all" | "others" | "toRight" | "othersInConnection";
+
+/**
+ * Each close operation as a pure function of the tab list, so the store and
+ * `lib/tabs/closeTabs.ts` share one definition of *which* tabs an operation
+ * closes — the guard asks about exactly the tabs the store will drop, pinned
+ * ones included or not by the same rule (ADR #153). `id` is ignored by `all`.
+ */
+export const closeReducers: Record<
+  CloseOp,
+  (s: TabList, id?: string) => Partial<TabList>
+> = {
+  one: (s, id) => {
+    const tabs = s.tabs.filter((t) => t.id !== id);
+    let activeId = s.activeId;
+    if (activeId === id) {
+      activeId = tabs.length ? tabs[tabs.length - 1].id : null;
+    }
+    return { tabs, activeId };
+  },
+  all: (s) => {
+    // Pinned tabs survive a "close all" so they can't be lost by accident.
+    const kept = s.tabs.filter((t) => t.pinned);
+    const activeId = kept.some((t) => t.id === s.activeId)
+      ? s.activeId
+      : (kept[kept.length - 1]?.id ?? null);
+    return { tabs: kept, activeId };
+  },
+  others: (s, id) => {
+    const kept = s.tabs.filter((t) => t.id === id || t.pinned);
+    // If the target somehow no longer exists, fall back to keeping only the
+    // pinned set rather than leaving orphaned tabs the reconciler can't
+    // account for.
+    const activeId = kept.some((t) => t.id === id)
+      ? id!
+      : (kept[kept.length - 1]?.id ?? null);
+    return { tabs: kept, activeId };
+  },
+  toRight: (s, id) => {
+    const idx = s.tabs.findIndex((t) => t.id === id);
+    if (idx < 0) return {};
+    // Keep everything up to and including the anchor, plus any pinned tab
+    // that happens to sit to its right.
+    const kept = s.tabs.filter((t, i) => i <= idx || t.pinned);
+    const activeId = kept.some((t) => t.id === s.activeId) ? s.activeId : id!;
+    return { tabs: kept, activeId };
+  },
+  othersInConnection: (s, id) => {
+    const target = s.tabs.find((t) => t.id === id);
+    if (!target) return {};
+    // Other connections' tabs are untouched; within this connection only the
+    // anchor and pinned tabs stay.
+    const kept = s.tabs.filter(
+      (t) => t.connectionId !== target.connectionId || t.id === id || t.pinned,
+    );
+    const activeId = kept.some((t) => t.id === s.activeId) ? s.activeId : id!;
+    return { tabs: kept, activeId };
+  },
+};
+
+/** The tabs `op` would close, in list order. */
+export function tabsClosedBy(s: TabList, op: CloseOp, id?: string): AppTab[] {
+  const kept = closeReducers[op](s, id).tabs;
+  if (!kept) return [];
+  const keptIds = new Set(kept.map((t) => t.id));
+  return s.tabs.filter((t) => !keptIds.has(t.id));
 }
 
 export const useTabs = create<TabsState>((set, get) => ({
@@ -124,67 +200,25 @@ export const useTabs = create<TabsState>((set, get) => ({
       }
     }
     const id = input.id ?? genId();
-    const tab: AppTab = { ...input, id } as AppTab;
+    // A query or script tab is born "saved" as whatever it opened with — a
+    // saved query, a file, a history entry, the empty seed — unless the caller
+    // restores a baseline it already had (`persistedTabs.hydrate` goes through
+    // `replaceAll`, but a detached window reopening a tab comes through here).
+    const savedHash =
+      input.savedHash ??
+      (input.kind === "query" || input.kind === "script"
+        ? hashText(input.query ?? "")
+        : undefined);
+    const tab: AppTab = { ...input, id, savedHash } as AppTab;
     set((s) => ({ tabs: [...s.tabs, tab], activeId: id }));
     return id;
   },
-  close: (id) => {
-    set((s) => {
-      const tabs = s.tabs.filter((t) => t.id !== id);
-      let activeId = s.activeId;
-      if (activeId === id) {
-        activeId = tabs.length ? tabs[tabs.length - 1].id : null;
-      }
-      return { tabs, activeId };
-    });
-  },
-  closeAll: () =>
-    set((s) => {
-      // Pinned tabs survive a "close all" so they can't be lost by accident.
-      const kept = s.tabs.filter((t) => t.pinned);
-      const activeId = kept.some((t) => t.id === s.activeId)
-        ? s.activeId
-        : (kept[kept.length - 1]?.id ?? null);
-      return { tabs: kept, activeId };
-    }),
-  closeOthers: (id) =>
-    set((s) => {
-      const kept = s.tabs.filter((t) => t.id === id || t.pinned);
-      // If the target somehow no longer exists, fall back to keeping only the
-      // pinned set rather than leaving orphaned tabs the reconciler can't
-      // account for.
-      const activeId = kept.some((t) => t.id === id)
-        ? id
-        : (kept[kept.length - 1]?.id ?? null);
-      return { tabs: kept, activeId };
-    }),
-  closeToRight: (id) =>
-    set((s) => {
-      const idx = s.tabs.findIndex((t) => t.id === id);
-      if (idx < 0) return {};
-      // Keep everything up to and including the anchor, plus any pinned tab
-      // that happens to sit to its right.
-      const kept = s.tabs.filter((t, i) => i <= idx || t.pinned);
-      const activeId = kept.some((t) => t.id === s.activeId)
-        ? s.activeId
-        : id;
-      return { tabs: kept, activeId };
-    }),
+  close: (id) => set((s) => closeReducers.one(s, id)),
+  closeAll: () => set((s) => closeReducers.all(s)),
+  closeOthers: (id) => set((s) => closeReducers.others(s, id)),
+  closeToRight: (id) => set((s) => closeReducers.toRight(s, id)),
   closeOthersInConnection: (id) =>
-    set((s) => {
-      const target = s.tabs.find((t) => t.id === id);
-      if (!target) return {};
-      // Other connections' tabs are untouched; within this connection only the
-      // anchor and pinned tabs stay.
-      const kept = s.tabs.filter(
-        (t) =>
-          t.connectionId !== target.connectionId || t.id === id || t.pinned,
-      );
-      const activeId = kept.some((t) => t.id === s.activeId)
-        ? s.activeId
-        : id;
-      return { tabs: kept, activeId };
-    }),
+    set((s) => closeReducers.othersInConnection(s, id)),
   setActive: (id) => set({ activeId: id }),
   setColor: (id, color) =>
     set((s) => ({
@@ -201,6 +235,12 @@ export const useTabs = create<TabsState>((set, get) => ({
   setPinned: (id, pinned) =>
     set((s) => ({
       tabs: s.tabs.map((t) => (t.id === id ? { ...t, pinned } : t)),
+    })),
+  markSaved: (id, text) =>
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === id ? { ...t, savedHash: hashText(text ?? t.query ?? "") } : t,
+      ),
     })),
   updateQuery: (id, query) =>
     set((s) => ({

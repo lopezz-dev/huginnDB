@@ -537,6 +537,11 @@ pub struct PersistedTab {
     /// on MongoDB) and index hint, as typed. Same IPC-boundary rule.
     pub collation: Option<String>,
     pub hint: Option<String>,
+    /// For query and script tabs: a hash of the text the tab was opened with
+    /// or last saved as, so closing it after a restart still knows whether
+    /// the body exists anywhere else (ADR #153). Opaque here — the frontend
+    /// computes and compares it. Same IPC-boundary rule (gotcha #14).
+    pub saved_hash: Option<String>,
 }
 
 impl Environment {
@@ -580,6 +585,7 @@ impl Default for PersistedTab {
             raw_filter: None,
             collation: None,
             hint: None,
+            saved_hash: None,
         }
     }
 }
@@ -1395,6 +1401,24 @@ mod tests {
         assert_eq!(tab.raw_filter.as_deref(), Some("qty > 3"));
         assert_eq!(tab.collation.as_deref(), Some("utf8mb4_bin"));
         assert_eq!(tab.hint.as_deref(), Some("idx_code"));
+    }
+
+    #[test]
+    fn saved_hash_round_trips_and_defaults_to_absent() {
+        let with = r#"{ "version": 5, "environments": [ { "id": "a", "connections": {
+            "c1": { "tabs": [
+              { "id": "t1", "kind": "query", "query": "select 1", "savedHash": "0badc0de" },
+              { "id": "t2", "kind": "query", "query": "select 2" }
+            ] }
+        } } ] }"#;
+        let raw: RawState = serde_json::from_str(with).unwrap();
+        let json = serde_json::to_string(&raw.into_state()).unwrap();
+        let restored = serde_json::from_str::<RawState>(&json)
+            .unwrap()
+            .into_state();
+        let tabs = &sole_env(&restored).connections["c1"].tabs;
+        assert_eq!(tabs[0].saved_hash.as_deref(), Some("0badc0de"));
+        assert_eq!(tabs[1].saved_hash, None);
     }
 
     #[test]

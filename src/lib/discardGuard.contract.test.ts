@@ -150,3 +150,38 @@ describe("every dialog says whether closing it can lose input (ADR #153)", () =>
     ).toEqual([]);
   });
 });
+
+/**
+ * The same decision for closing tabs: a component closing a workspace tab goes
+ * through `requestCloseTabs` (`lib/tabs/closeTabs.ts`), which asks about
+ * unsaved work, unless it is listed here with the reason it may not ask.
+ */
+const CLOSES_TABS_DIRECTLY: Record<string, string> = {
+  "components/schema/StructureEditorTab.tsx":
+    "closes its own tab after a successful Apply — the edits are on the server",
+  "components/schema/ViewEditorTab.tsx":
+    "closes its own tab after a successful Apply — the edits are on the server",
+  "components/shell/WorkspaceTab.tsx":
+    "detaching moves the tab to its own window; nothing is lost",
+};
+
+function walkAll(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) walkAll(path, out);
+    else if (/\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry)) out.push(path);
+  }
+  return out;
+}
+
+describe("closing a tab asks about unsaved work (ADR #153)", () => {
+  it("only the listed files close tabs without requestCloseTabs", () => {
+    const direct = /useTabs(?:\.getState\(\)|\(\s*\(s\)\s*=>\s*s)\.(?:close|closeAll|closeOthers|closeToRight|closeOthersInConnection)\b/;
+    const offenders = [...walkAll("src/components"), ...walkAll("src/lib"), "src/App.tsx"]
+      .map((p) => relative("src", p).split(sep).join("/"))
+      .filter((p) => p !== "lib/tabs/closeTabs.ts")
+      .filter((p) => direct.test(code(join("src", p))))
+      .filter((p) => !(p in CLOSES_TABS_DIRECTLY));
+    expect(offenders).toEqual([]);
+  });
+});

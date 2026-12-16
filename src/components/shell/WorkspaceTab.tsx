@@ -34,6 +34,7 @@ import { useConnections } from "@/stores/session/connections";
 import { useTabs } from "@/stores/session/tabs";
 import type { AppTab, Driver, TabAccentStyle } from "@/types";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
+import { requestCloseTabs } from "@/lib/tabs/closeTabs";
 
 /**
  * Whether two tab lists differ in anything a tab *header* renders.
@@ -229,13 +230,15 @@ export function WorkspaceTab(props: IDockviewPanelHeaderProps) {
   const isPinned = !!thisTab?.pinned;
 
   // Route closing through the store so the reconciler does the actual panel
-  // removal — keeps add/remove strictly store → dockview.
-  const requestClose = () => useTabs.getState().close(id);
-  const closeOthers = () => useTabs.getState().closeOthers(id);
-  const closeToRight = () => useTabs.getState().closeToRight(id);
+  // removal — keeps add/remove strictly store → dockview. Through
+  // `requestCloseTabs`, which asks first when a closing tab holds unsaved
+  // work (ADR #153).
+  const requestClose = () => void requestCloseTabs("one", id);
+  const closeOthers = () => void requestCloseTabs("others", id);
+  const closeToRight = () => void requestCloseTabs("toRight", id);
   const closeOthersInConnection = () =>
-    useTabs.getState().closeOthersInConnection(id);
-  const closeAll = () => useTabs.getState().closeAll();
+    void requestCloseTabs("othersInConnection", id);
+  const closeAll = () => void requestCloseTabs("all");
   const setColor = (color: string | null) =>
     useTabs.getState().setColor(id, color);
   const togglePin = () => useTabs.getState().setPinned(id, !isPinned);

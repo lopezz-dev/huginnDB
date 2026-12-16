@@ -52,6 +52,7 @@ import {
   selectEditorPrefs,
 } from "@/stores/preferences/preferences";
 import { useReloadable } from "@/lib/useReloadable";
+import { useReportTabDirty } from "@/lib/tabs/useReportTabDirty";
 import { DdlPreviewPane } from "@/components/schema/DdlPreviewPane";
 import { TableCreateDdlView } from "@/components/schema/TableCreateDdlView";
 import { joinStatements } from "@/lib/sql/formatStatements";
@@ -304,6 +305,29 @@ export function StructureEditorTab({
   }, [connectionId, original, isReadOnly]);
 
   useDebouncedPreview(desired, runPreview);
+
+  // Unsaved-draft flag for the close guard (ADR #153). The baseline is derived
+  // from `original` in the same shape `desired` takes (columns carry no
+  // `_key`, the name is trimmed), so it moves with every load: the mount
+  // fetch, a manual refresh and the reload after a successful Apply all reset
+  // it, and the render that seeds the working state from `original` compares
+  // equal instead of counting as an edit. A new table compares against the
+  // blank state it opened with. MongoDB's structure is read-only: never dirty.
+  const [newTableBaseline] = useState(() => JSON.stringify(desired));
+  const baseline = useMemo<string | null>(() => {
+    if (mode === "new") return newTableBaseline;
+    if (!original) return null;
+    return JSON.stringify({
+      schema: schema ?? null,
+      name: original.name.trim(),
+      columns: original.columns,
+      indexes: original.indexes,
+      foreignKeys: original.foreignKeys,
+    } satisfies TableStructure);
+  }, [mode, newTableBaseline, original, schema]);
+  const dirty =
+    !isReadOnly && baseline !== null && JSON.stringify(desired) !== baseline;
+  useReportTabDirty(tabId, "structure", dirty);
 
   async function doApply() {
     setApplying(true);

@@ -90,6 +90,7 @@ import { useTabs } from "@/stores/session/tabs";
 import { cn } from "@/lib/utils";
 import type { QueryResult, StagePreview, StructureMode } from "@/types";
 import { useReloadable } from "@/lib/useReloadable";
+import { useReportTabDirty } from "@/lib/tabs/useReportTabDirty";
 
 interface Props {
   tabId: string;
@@ -109,6 +110,22 @@ interface Props {
  *  every stage runs its own aggregation on every debounce. */
 const SAMPLE_SIZES = [5, 10, 25, 50];
 const PREVIEW_DEBOUNCE_MS = 500;
+
+/** What the close guard compares (ADR #153): the source plus whichever form of
+ *  the pipeline the current editor mode treats as the truth. Stage ids are
+ *  left out — they are React keys, minted afresh by every load. */
+function pipelineSnapshot(
+  editorMode: "stages" | "text",
+  source: string,
+  stages: PipelineStage[],
+  text: string,
+): string {
+  return JSON.stringify(
+    editorMode === "stages"
+      ? { source, stages: stages.map(({ body, enabled }) => ({ body, enabled })) }
+      : { source, text },
+  );
+}
 
 export function AggregationTab({
   tabId,
@@ -174,6 +191,19 @@ export function AggregationTab({
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  // Unsaved-draft flag for the close guard (ADR #153). The baseline is the
+  // snapshot of what the tab opened with — the scratch default here, replaced
+  // by the bound view's pipeline in `load` — and then of each successful save.
+  // A mode switch is a conversion, not an edit: a clean pipeline re-baselines
+  // on the converted form; one already edited cannot be compared across the
+  // two forms, so `null` keeps it dirty until it is saved.
+  const [baseline, setBaseline] = useState<string | null>(() =>
+    pipelineSnapshot("stages", collection ?? "", stages, text),
+  );
+  const currentSnapshot = pipelineSnapshot(editorMode, source, stages, text);
+  const dirty = currentSnapshot !== baseline;
+  useReportTabDirty(tabId, "pipeline", dirty);
 
   // ---------------------------------------------------------------------
   // Live completion data (collection + field names for the pipeline editor)
@@ -245,12 +275,18 @@ export function AggregationTab({
   const load = useCallback(async () => {
     if (!view) return;
     const def = await api.getMongoView(connectionId, view);
+    const loadedStages = def.stages.length
+      ? stagesFromBodies(def.stages)
+      : [newStage("$match")];
+    const loadedText = def.pipeline || "[]";
     setSource(def.viewOn);
     setBoundView(def.name);
-    setStages(
-      def.stages.length ? stagesFromBodies(def.stages) : [newStage("$match")],
+    setStages(loadedStages);
+    setText(loadedText);
+    // Only ever runs on mount, while the editor is still in stage mode.
+    setBaseline(
+      pipelineSnapshot("stages", def.viewOn, loadedStages, loadedText),
     );
-    setText(def.pipeline || "[]");
   }, [view, connectionId]);
   const { loading, error: loadError } = useReloadable(
     mode === "edit" ? load : null,
@@ -453,25 +489,30 @@ export function AggregationTab({
    */
   async function switchMode(next: "stages" | "text") {
     if (next === editorMode) return;
+    const wasDirty = dirty;
     try {
+      let converted: string;
       if (next === "text") {
         const dropped = stages.filter((s) => !s.enabled).length;
         const formatted = await api.formatMongoPipeline({
           stages: stages.filter((s) => s.enabled).map((s) => s.body),
         });
         setText(formatted.text);
+        converted = pipelineSnapshot("text", source, stages, formatted.text);
         if (dropped > 0) {
           notify.info(t("aggregation.disabledDropped", { count: dropped }));
         }
       } else {
         const formatted = await api.formatMongoPipeline({ text });
-        setStages(
-          formatted.stages.length
-            ? stagesFromBodies(formatted.stages)
-            : [newStage("$match")],
-        );
+        const nextStages = formatted.stages.length
+          ? stagesFromBodies(formatted.stages)
+          : [newStage("$match")];
+        setStages(nextStages);
+        converted = pipelineSnapshot("stages", source, nextStages, text);
       }
       setEditorMode(next);
+      // ADR #153: converting is not editing (see `baseline`).
+      setBaseline(wasDirty ? null : converted);
     } catch (e) {
       // The pipeline has to parse before it can be re-shaped, so a syntax
       // error blocks the switch rather than silently discarding stages.
@@ -538,6 +579,8 @@ export function AggregationTab({
 
   async function saveView(name: string) {
     setSaving(true);
+    // What is being saved becomes the baseline once the save succeeds.
+    const saved = currentSnapshot;
     try {
       await api.saveMongoView({
         connectionId,
@@ -551,6 +594,7 @@ export function AggregationTab({
         create: name !== boundView,
       });
       setBoundView(name);
+      setBaseline(saved);
       renameTab(tabId, `${name} (${t("tabs.aggregationSuffix")})`);
       await refreshSchema(connectionId);
       notify.success(t("aggregation.saveView.saved", { name }));
