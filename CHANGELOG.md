@@ -14,7 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `mongosh` script whose text differs from the saved query or file it came from
   (or a new tab with something typed), a structure or view edit not yet
   applied, or a pipeline not yet saved asks **Discard changes?** first, once
-  for every such tab the gesture closes, naming them. Reopening a saved query
+  for every such tab the gesture closes, naming them as the tab strip does
+  (tabs that share a name are counted, e.g. "query.sql (×2)"). Reopening a saved query
   and closing it untouched asks nothing, and the rule survives a restart.
   Disconnecting still closes a connection's tabs without asking, since they
   come back when you reconnect. See ADR #153.

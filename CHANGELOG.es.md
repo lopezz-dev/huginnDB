@@ -17,7 +17,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   de `mongosh` cuyo texto difiere de la consulta guardada o del fichero de
   donde salió (o una pestaña nueva con algo escrito), un cambio de estructura o
   de vista sin aplicar y una pipeline sin guardar. Sale una sola pregunta por
-  gesto, que nombra todas las pestañas afectadas. Reabrir una consulta guardada
+  gesto, que nombra todas las pestañas afectadas
+  tal como aparecen en la barra de pestañas (las que se llaman igual se
+  agrupan con un contador, p. ej. «consulta.sql (×2)»). Reabrir una consulta guardada
   y cerrarla sin tocarla no pregunta nada, y la regla se mantiene tras
   reiniciar. Desconectar sigue cerrando las pestañas de la conexión sin
   preguntar, porque vuelven al reconectar. Ver ADR #153.
