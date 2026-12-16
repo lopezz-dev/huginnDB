@@ -44,6 +44,9 @@ pub use enforce::reachable_by_ai;
 // And its row cap.
 #[cfg(feature = "mcp")]
 pub use enforce::mcp_max_rows;
+// And what it tells the AI it may do, before it tries.
+#[cfg(feature = "mcp")]
+pub use enforce::{ai_access, ai_relation_access, AiAccess, AiRelationAccess};
 
 use parking_lot::RwLock;
 use std::sync::{Arc, OnceLock};

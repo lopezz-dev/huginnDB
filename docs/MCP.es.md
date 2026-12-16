@@ -439,10 +439,10 @@ datos a demanda.
 
 | Herramienta | Qué hace |
 | --- | --- |
-| `list_connections` | Qué bases de datos puede alcanzar este servidor. |
+| `list_connections` | Qué bases de datos puede alcanzar este servidor, con la política de escritura de cada una, su límite de filas y, si una política gestionada los recorta, `policy_limits` (véase [más abajo](#lo-que-permite-la-política-gestionada-dicho-de-antemano)). |
 | `list_databases` | Bases de datos / esquemas / catálogos de una conexión. |
 | `list_tables` | Tablas y vistas, con recuentos de filas y tamaños aproximados. |
-| `describe_table` | Estructura completa: columnas, tipos, nulabilidad, PK, FKs, índices. Funciona también sobre una vista, y añade un objeto `view` con su definición cuando la relación lo es — `query` (el cuerpo del SELECT) en SQL, `viewOn` + `pipeline` en MongoDB. |
+| `describe_table` | Estructura completa: columnas, tipos, nulabilidad, PK, FKs, índices. Funciona también sobre una vista, y añade un objeto `view` con su definición cuando la relación lo es — `query` (el cuerpo del SELECT) en SQL, `viewOn` + `pipeline` en MongoDB. Si una política gestionada recorta lo que la IA puede hacer en la relación, añade `policy_limits` (`can`, `writable_columns`). |
 | `list_indexes` | Índices de una tabla y las columnas que cubre cada uno. En MongoDB cada entrada lleva además un objeto `mongo` con la definición completa — dirección y tipo de cada clave, `sparse`, TTL, filtro parcial, colación, pesos, tamaño y uso. Léelo antes de recrear un índice: la lista de columnas por sí sola no distingue `{createdAt: -1}` de `{createdAt: 1}`. |
 | `run_query` | Ejecuta una única sentencia de **solo lectura** (SQL para Postgres/MySQL/SQLite/SQL Server, estilo mongosh para MongoDB). Cualquier cosa que escriba se rechaza aquí diga lo que diga el nivel. |
 | `run_write` *(escritura)* | Ejecuta una única sentencia que **cambia** la base de datos. El DML necesita `data`, el DDL `full`. Una lectura también se rechaza aquí — va en `run_query`, que no necesita permiso de escritura. |
@@ -526,6 +526,48 @@ límite y una frase que nombra el ajuste que lo fijó y qué hacer en su lugar:
 `browse_table` pagina en vez de recortar: una página que acotó el límite lo dice
 y da el `offset` de la siguiente. Un resultado que no se recortó no lleva ninguno
 de los dos campos.
+
+### Lo que permite la política gestionada, dicho de antemano
+
+`write_policy` dice lo que permite el ajuste MCP de la propia conexión. Con una
+política gestionada (véase `POLICY.es.md`), el rol de la IA puede permitir
+menos: menos operaciones, ninguna consulta libre bajo una regla que nombra
+bases o tablas, ni Pulse ni las herramientas de sesiones sin `monitor`, o solo
+algunas columnas al escribir. Si nadie se lo dice, el modelo lo descubre
+probando, y cada llamada rechazada es un turno que paga la persona. Por eso lo
+dicen las dos herramientas a las que el modelo llama antes de actuar:
+
+- **`list_connections`** añade `policy_limits` a las conexiones que la
+  política recorta:
+  - `can`: las operaciones que quedan al aplicar la política y `write_policy`,
+    cuando son menos de las que permite `write_policy` sola. Es un tope para
+    la base propia de la conexión, y una tabla concreta puede permitir menos.
+  - `free_queries`: `"none"` cuando solo funcionan las herramientas de tabla
+    (listar, describir, hojear y las escrituras de fila que permita la regla),
+    o `"mongo_reads"` cuando una lectura de MongoDB sigue funcionando, juzgada
+    por las colecciones que nombra.
+  - `monitor: false`: se rechazan las herramientas de Pulse,
+    `running_queries`, `list_users` y `list_privileges`.
+- **`describe_table`** añade `policy_limits` para esa relación:
+  - `can`: como arriba, para esta relación.
+  - `writable_columns`: `insert` y `update`, las columnas a las que
+    `insert_row` puede dar valor y las que `update_cell` puede cambiar, cuando
+    no son todas.
+
+```json
+{"id":"…","name":"ERP","write_policy":"full","max_rows":200,
+ "policy_limits":{"can":["select","insert"],"free_queries":"none","monitor":false}}
+```
+
+Si la política no recorta nada no se añade nada, así que un equipo sin
+política no gasta tokens en esto. Los campos son orientativos: cada petición
+se sigue comprobando por su cuenta, con la política de escritura y con la
+gestionada, digan lo que digan. Cada respuesta sale de la misma comprobación
+que juzga la petición; los verbos y las columnas de una relación se le
+preguntan verbo a verbo y columna a columna. Nada nombra los patrones de una
+regla, su lista `deny` ni una tabla que el rol oculta: las columnas escribibles
+de una relación son sus propios nombres de columna, resueltos contra la
+política.
 
 ### Lotes: menos llamadas, menos tokens
 

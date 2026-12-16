@@ -430,10 +430,10 @@ connector — leaving only the connections you opened yourself.
 
 | Tool | What it does |
 | --- | --- |
-| `list_connections` | Which databases this server is allowed to reach. |
+| `list_connections` | Which databases this server is allowed to reach, with each one's write policy, row limit and, under a managed policy that narrows them, `policy_limits` (see [below](#what-the-managed-policy-allows-told-up-front)). |
 | `list_databases` | Databases / schemas / catalogs on a connection. |
 | `list_tables` | Tables and views, with approximate row counts and sizes. |
-| `describe_table` | Full structure: columns, types, nullability, PK, FKs, indexes. Works on a view too, and adds a `view` object with the view's definition when the relation is one — `query` (the SELECT body) on SQL, `viewOn` + `pipeline` on MongoDB. |
+| `describe_table` | Full structure: columns, types, nullability, PK, FKs, indexes. Works on a view too, and adds a `view` object with the view's definition when the relation is one — `query` (the SELECT body) on SQL, `viewOn` + `pipeline` on MongoDB. Under a managed policy that narrows what the AI may do on the relation, adds `policy_limits` (`can`, `writable_columns`). |
 | `list_indexes` | Indexes on a table and the columns each covers. On MongoDB each entry also carries a `mongo` object with the full definition — per-key direction and type, `sparse`, TTL, partial filter, collation, weights, size and usage. Read it before recreating an index: the column list alone cannot tell `{createdAt: -1}` from `{createdAt: 1}`. |
 | `run_query` | Run a single **read-only** statement (SQL for Postgres/MySQL/SQLite/SQL Server, mongosh-style for MongoDB). Anything that writes is refused here whatever the policy says. |
 | `run_write` *(write)* | Run a single statement that **changes** the database. DML needs `data`, DDL needs `full`. A read is refused here too — it belongs in `run_query`, which needs no write permission. |
@@ -512,6 +512,47 @@ and a sentence naming the setting that chose it and what to do instead:
 
 `browse_table` pages instead of cutting: a page the limit bounded says so and
 gives the `offset` of the next one. A result that was not cut has neither field.
+
+### What the managed policy allows, told up front
+
+`write_policy` says what the connection's own MCP setting allows. Under a
+managed policy (see `POLICY.md`) the AI's role can allow less: fewer
+operations, no free-form queries under a rule that names databases or tables,
+no Pulse or session tools without `monitor`, only some columns for a write.
+Without being told, a model finds that out by trying, and each refused call
+is a turn the person pays for. So the two tools a model calls before acting
+say it:
+
+- **`list_connections`** adds `policy_limits` to a connection the policy
+  narrows:
+  - `can`: the operations left once the policy and `write_policy` are both
+    applied, when that is less than `write_policy` alone allows. It is an
+    upper bound for the connection's own database, and one table may allow
+    less.
+  - `free_queries`: `"none"` when only the table tools work (list, describe,
+    browse and the row writes the rule allows), or `"mongo_reads"` when a
+    MongoDB read still runs, judged by the collections it names.
+  - `monitor: false`: the Pulse tools, `running_queries`, `list_users` and
+    `list_privileges` are refused.
+- **`describe_table`** adds `policy_limits` for that relation:
+  - `can`: as above, for this relation.
+  - `writable_columns`: `insert` and `update`, the columns `insert_row` may
+    give a value to and `update_cell` may change, when that is fewer than all
+    of them.
+
+```json
+{"id":"…","name":"ERP","write_policy":"full","max_rows":200,
+ "policy_limits":{"can":["select","insert"],"free_queries":"none","monitor":false}}
+```
+
+Nothing is added when the policy narrows nothing, so a machine without one
+pays no tokens for it. The fields are advice. Every request is still checked
+on its own, by the write policy and by the managed policy, whatever they say.
+Each answer is taken from the same check that judges the request: a
+relation's verbs and columns are asked of it verb by verb and column by
+column. Nothing names a rule's patterns, its `deny` list or a table the role
+hides: a relation's writable columns are its own column names, resolved
+against the policy.
 
 ### Batching: fewer calls, fewer tokens
 
