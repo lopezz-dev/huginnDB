@@ -325,6 +325,9 @@ pub(crate) const HUMAN_POLICY: &[(&str, &str)] = &[
     ("query::execute_batch", "free_sql"),
     // Signed in as the connection, and anything goes inside it.
     ("terminal::terminal_open_mongosh", "free_sql"),
+    // A script tab's one-shot `mongosh` (ADR #151): the same sign-in, the
+    // same "anything goes", so the same need.
+    ("mongosh_script::run_mongosh_script", "free_sql"),
     ("query::insert_row", "insert"),
     ("query::insert_documents", "insert"),
     ("insert::insert_rows", "insert"),

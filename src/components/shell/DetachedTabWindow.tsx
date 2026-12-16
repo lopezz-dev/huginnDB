@@ -40,6 +40,7 @@ import { QueryEditorTab } from "@/components/query/QueryEditorTab";
 import { StructureEditorTab } from "@/components/schema/StructureEditorTab";
 import { ViewEditorTab } from "@/components/schema/ViewEditorTab";
 import { AggregationTab } from "@/components/aggregation/AggregationTab";
+import { ScriptTab } from "@/components/script/ScriptTab";
 import { MongoIndexesTab } from "@/components/indexes/MongoIndexesTab";
 import { SecurityTab } from "@/components/schema/SecurityTab";
 import { useTabs } from "@/stores/session/tabs";
@@ -85,6 +86,8 @@ function TabContent({ tab }: { tab: AppTab }) {
       );
     case "query":
       return <QueryEditorTab tabId={tab.id} connectionId={tab.connectionId} />;
+    case "script":
+      return <ScriptTab tabId={tab.id} connectionId={tab.connectionId} />;
     case "structure":
       return (
         <StructureEditorTab

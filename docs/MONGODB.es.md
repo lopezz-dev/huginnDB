@@ -150,8 +150,39 @@ desconocido, una expresión JS — se rechaza con un error claro en vez de
 interpretarse a medias en algo que se ejecuta. Siguen abiertos en el roadmap:
 `explain`, `bulkWrite`, `findAndModify`, change streams y GridFS.
 
-Para un script que necesite todo eso — el que escribe una herramienta de IA
-cuando le pides que compruebe algo en MongoDB — usa el terminal de abajo.
+Para un script que necesite todo eso, como los que escribe una herramienta de
+IA cuando le pides que compruebe algo en MongoDB, usa una pestaña de script o el
+terminal, los dos más abajo.
+
+## Scripts: un archivo `.js`, ejecutado una vez
+
+Al hacer clic derecho sobre una base de datos MongoDB aparecen dos opciones:
+
+- **Abrir archivo de script de mongosh** abre un archivo `.js` o `.mongodb` en
+  una pestaña propia.
+- **Nuevo script de mongosh** abre uno vacío.
+
+**Ejecutar script** (la misma tecla que Ejecutar en una pestaña de consulta)
+ejecuta el script entero una vez en `mongosh`, con la sesión de la conexión y
+sobre esa base de datos. Las variables, los bucles, `forEach`, `print` y
+`printjson` funcionan igual que si ejecutaras tú el archivo en `mongosh`. Lo que
+imprime el script aparece debajo, con cómo terminó la ejecución: terminado, con
+un fallo y su código de salida (un error lanzado o de sintaxis, con el mensaje
+de `mongosh`), o detenido.
+
+- **Detener** termina `mongosh`. Lo que el script ya hubiera escrito queda
+  escrito.
+- **La salida es texto, no la tabla.** `mongosh` no da un resultado
+  estructurado para un script. Un `find` o un `aggregate` que quieras ver como
+  filas va en una pestaña de consulta.
+- **El archivo solo se lee.** Los cambios se quedan en la pestaña, que se
+  conserva como una de consulta, y ejecutarla nunca reescribe el archivo.
+- **Hace falta `mongosh`,** que se busca igual que para el terminal de abajo.
+
+Un script puede leer y escribir cualquier cosa, así que se ofrece exactamente
+donde se ofrece el `mongosh` del terminal. Con una política gestionada, eso
+significa las conexiones en las que puedes lanzar consultas libres que leen y
+escriben de todo. Ni el panel de IA ni el conector MCP pueden ejecutar scripts.
 
 ## El terminal: `mongosh` tal cual
 

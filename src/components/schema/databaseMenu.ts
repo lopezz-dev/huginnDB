@@ -14,6 +14,8 @@ import type { TFunction } from "i18next";
 import {
   Download,
   Eye,
+  FileCode,
+  FolderOpen,
   FolderPlus,
   RefreshCw,
   Search,
@@ -32,7 +34,7 @@ import {
   supportsViewEditing,
 } from "@/lib/db/driver";
 import type { MenuEntry, MenuSpec } from "@/lib/menu/menuSpec";
-import type { PolicyNeed } from "@/lib/policy/access";
+import { mongoshLockWith, type PolicyNeed } from "@/lib/policy/access";
 import type { Driver } from "@/types";
 
 /** What a container node offers to create in itself. */
@@ -90,6 +92,16 @@ export interface DatabaseMenuActions extends CreateHereActions {
   exportDatabase: () => void;
   importSql: () => void;
   drop: () => void;
+  /** A `mongosh` script on this database (ADR #151). Present only where one
+   *  can run — the caller passes it for MongoDB — so no other driver has to
+   *  stub it, and its absence removes both items. */
+  mongoshScript?: MongoshScriptActions;
+}
+
+/** New script, and a script read from a `.js` / `.mongodb` file. */
+export interface MongoshScriptActions {
+  newScript: () => void;
+  openScript: () => void;
 }
 
 export interface DatabaseMenuContext {
@@ -140,6 +152,7 @@ export function databaseMenu(ctx: DatabaseMenuContext): MenuSpec {
         onSelect: a.scopeSearchHere,
       },
       ...createHereEntries(t, driver, lock, a),
+      ...mongoshScriptEntries(t, lock, a.mongoshScript),
       supportsCreateCollection(driver) && {
         id: "newCollection",
         section: "create",
@@ -175,6 +188,35 @@ export function databaseMenu(ctx: DatabaseMenuContext): MenuSpec {
       },
     ],
   };
+}
+
+/** The script items: behind the lock `mongosh` itself is behind, because the
+ *  backend asks the same of a run (`guard::mongosh`). */
+function mongoshScriptEntries(
+  t: TFunction,
+  lock: (need: PolicyNeed) => string | null,
+  a: MongoshScriptActions | undefined,
+): (MenuEntry | false)[] {
+  if (!a) return [];
+  const locked = mongoshLockWith(lock);
+  return [
+    {
+      id: "newScript",
+      section: "create",
+      icon: FileCode,
+      label: t("schema.context.newScript"),
+      locked,
+      onSelect: a.newScript,
+    },
+    {
+      id: "openScript",
+      section: "create",
+      icon: FolderOpen,
+      label: t("schema.context.openScript"),
+      locked,
+      onSelect: a.openScript,
+    },
+  ];
 }
 
 export interface SchemaMenuContext {

@@ -23,6 +23,7 @@ import { OverlayPalette } from "@/components/shell/OverlayPalette";
 import { useListNavigation } from "@/lib/useListNavigation";
 import {
   Eye,
+  FileCode,
   Hammer,
   Pin,
   PinOff,
@@ -61,6 +62,7 @@ export const useTabSwitcher = create<TabSwitcherState>((set) => ({
 const KIND_ICON: Record<TabKind, React.ReactNode> = {
   table: <TableIcon className="h-4 w-4" />,
   query: <SquareTerminal className="h-4 w-4" />,
+  script: <FileCode className="h-4 w-4" />,
   structure: <Hammer className="h-4 w-4" />,
   view: <Eye className="h-4 w-4" />,
   security: <ShieldCheck className="h-4 w-4" />,

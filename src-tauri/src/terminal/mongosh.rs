@@ -138,6 +138,19 @@ pub async fn version(program: &Path) -> Option<String> {
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// The arguments that run the script file `file` once, signed in by the same
+/// bootstrap as the interactive session (ADR #151): `mongosh` runs `--eval`
+/// first, in the same context, then the file, then exits — no `--shell`.
+pub fn script_args(file: &Path) -> Vec<std::ffi::OsString> {
+    vec![
+        "--nodb".into(),
+        "--eval".into(),
+        BOOTSTRAP.into(),
+        "--file".into(),
+        file.as_os_str().to_owned(),
+    ]
+}
+
 /// The command that starts `program` signed in with `uri`, switched to
 /// `database` when one is given.
 pub fn command(program: &Path, uri: &str, database: Option<&str>) -> CommandBuilder {

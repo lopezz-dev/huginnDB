@@ -141,8 +141,38 @@ JS expression — is refused with a clear error rather than half-parsed into
 something that runs. Still open on the roadmap: `explain`, `bulkWrite`,
 `findAndModify`, change streams, GridFS.
 
-For a script that needs all of that — the kind an AI tool writes when you ask it
-to check something in MongoDB — use the terminal below.
+For a script that needs all of that, such as the ones an AI tool writes when
+you ask it to check something in MongoDB, use a script tab or the terminal,
+both below.
+
+## Scripts: a `.js` file, run once
+
+Right-click a MongoDB database for two items:
+
+- **Open mongosh script file** opens a `.js` or `.mongodb` file in a tab of its
+  own.
+- **New mongosh script** opens an empty one.
+
+**Run script** (the same key as Run in a query tab) runs the whole script once
+in `mongosh`, signed in as the connection on that database. Variables, loops,
+`forEach`, `print` and `printjson` work exactly as they do when you run the
+file in `mongosh` yourself. What the script prints appears below it, with how
+the run ended: finished, failed with an exit code (a thrown error or a syntax
+error, with `mongosh`'s message), or stopped.
+
+- **Stop** ends `mongosh`. Anything the script had already written stays
+  written.
+- **The output is text, not the grid.** `mongosh` gives no structured result
+  for a script. A single `find` or `aggregate` that you want as rows belongs in
+  a query tab.
+- **The file is only read.** Edits stay in the tab, which is kept like a query
+  tab, and running it never writes the file back.
+- **It needs `mongosh`,** found the same way as for the terminal below.
+
+A script can read and write anything, so it is offered exactly where the
+terminal's `mongosh` is. Under a managed policy, that means connections where
+you may run free-form queries that read and write anything. The AI panel and
+the MCP connector cannot run scripts.
 
 ## The terminal: `mongosh` as it is
 

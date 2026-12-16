@@ -135,6 +135,7 @@ import type {
   JsonSchemaImportResult,
   ResolvedJsonSchema,
   LockStatus,
+  ScriptOutcome,
   UnlockAnswer,
   VpnProfileInfo,
   VpnSessionInfo,
@@ -2021,6 +2022,25 @@ export const api = {
       onEvent: channel,
     });
   },
+
+  /**
+   * Run a script tab's `mongosh` script once (ADR #151), signed in as the
+   * open MongoDB connection `connectionId` (top-level, not a per-database
+   * view) and switched to `database` when given. `cancelQuery(runId)` stops
+   * it. Refused wherever `terminalOpenMongosh` is.
+   */
+  runMongoshScript: (
+    connectionId: string,
+    database: string | null,
+    script: string,
+    runId: string,
+  ) =>
+    invoke<ScriptOutcome>("run_mongosh_script", {
+      connectionId,
+      database,
+      script,
+      runId,
+    }),
 
   /** Keystrokes or a paste, as xterm.js reports them. */
   terminalWrite: (id: string, data: string) =>

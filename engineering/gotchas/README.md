@@ -50,6 +50,7 @@ Template: [`../templates/gotcha.md`](../templates/gotcha.md).
 | - | ----- | ---- | ------ |
 | 2 | ADR: [Monaco is bundled, never CDN-loaded](../adr/adr-002-monaco-bundled-not-cdn.md) | Monaco loaded from cdn.jsdelivr.net renders blank editors whenever the Tauri app cannot reach the CDN. | accepted |
 | 9 | Gotcha: [Monaco commands are per-editor; providers are global to the language](gotcha-009-monaco-ctrl-enter-global-providers.md) | Monaco swallows Ctrl+Enter so window listeners never see it, and its completion/CodeLens providers are global to the language, so registering them per editor duplicates them once per open tab. | active |
+| 152 | Gotcha: [Monaco's `javascript` language asks for the TypeScript worker as soon as a model exists, and the generic editor worker cannot stand in for it](gotcha-152-monaco-javascript-mode-asks-for-a-worker-we-do-not-bundle.md) | an editable `javascript` editor throws `Cannot read properties of undefined (reading 'toUrl')` from `FileAccessImpl.toUri` as uncaught errors and unhandled rejections, repeatedly, while highlighting looks fine. | active |
 
 ### mongodb
 

@@ -472,7 +472,9 @@
         "table": "tabla",
         "view": "vista",
         "collection": "colección"
-      }
+      },
+      "newScript": "Nuevo script de mongosh",
+      "openScript": "Abrir archivo de script de mongosh"
     },
     "rename": {
       "title": "Renombrar tabla",
@@ -606,7 +608,11 @@
       "success": "Importación terminada — se insertaron {{count}} documento(s)."
     },
     "security": "Seguridad",
-    "filterScopedToConnection": "Buscando solo en {{name}}"
+    "filterScopedToConnection": "Buscando solo en {{name}}",
+    "openScript": {
+      "pickTitle": "Abrir script de mongosh",
+      "failed": "No se ha podido leer el archivo del script"
+    }
   },
   "security": {
     "title": "Seguridad",
@@ -1312,7 +1318,8 @@
     "emptyConnectFirst": "Selecciona o crea una conexión para empezar.",
     "detachedUnavailable": "Esta pestaña ya no está disponible.",
     "aggregationSuffix": "agregación",
-    "indexesSuffix": "índices"
+    "indexesSuffix": "índices",
+    "mongoScriptFileName": "script.js"
   },
   "tabSwitcher": {
     "title": "Cambiar de pestaña",
@@ -4734,5 +4741,24 @@
       "stopFailed": "No se pudo desconectar la VPN {{name}}",
       "footnote": "Una VPN sigue activa dos minutos después de cerrarse su última conexión, para que reabrir una no vuelva a iniciar sesión."
     }
+  },
+  "script": {
+    "run": "Ejecutar script",
+    "runTitle": "Ejecutar el script entero una vez con mongosh ({{shortcut}})",
+    "runTitleUnbound": "Ejecutar el script entero una vez con mongosh",
+    "hint": "Se ejecuta una vez en mongosh, con la sesión de esta conexión. Lo que escriba el script queda escrito.",
+    "running": "Ejecutando en mongosh",
+    "empty": "Ejecuta el script para ver lo que imprime.",
+    "couldNotRun": "El script no se ha ejecutado",
+    "status": {
+      "ok": "Terminado en {{ms}} ms",
+      "failed": "Ha fallado con código de salida {{code}} tras {{ms}} ms",
+      "stopped": "Detenido tras {{ms}} ms. Lo que ya hubiera escrito queda escrito.",
+      "killed": "mongosh se ha terminado desde fuera tras {{ms}} ms"
+    },
+    "truncated": "Salida cortada a 4 MB",
+    "noOutput": "El script no ha impreso nada. Usa print() o printjson() para mostrar resultados.",
+    "copyOutput": "Copiar salida",
+    "copied": "Salida copiada"
   }
 }

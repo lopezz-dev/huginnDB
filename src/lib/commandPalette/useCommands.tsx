@@ -36,6 +36,7 @@ import {
   Columns3,
   Database,
   Eye,
+  FileCode,
   FileText,
   FolderOpen,
   History,
@@ -121,6 +122,7 @@ import { openQueryTab } from "@/lib/tabs/openQueryTab";
 const TAB_ICON: Record<TabKind, React.ReactNode> = {
   table: <TableIcon className="h-4 w-4" />,
   query: <SquareTerminal className="h-4 w-4" />,
+  script: <FileCode className="h-4 w-4" />,
   structure: <Columns3 className="h-4 w-4" />,
   view: <Eye className="h-4 w-4" />,
   security: <Cable className="h-4 w-4" />,

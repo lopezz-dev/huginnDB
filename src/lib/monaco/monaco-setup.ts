@@ -18,6 +18,29 @@ self.MonacoEnvironment = {
   },
 };
 
+// JavaScript is highlighted (a `mongosh` script tab, ADR #151, and the AI
+// panel's `mongosh` blocks) but never given a language service: the
+// TypeScript worker is not bundled, and Monaco's `javascript` mode asks for it
+// as soon as a model exists — `getWorker` above hands back the generic editor
+// worker, which cannot load it and throws on every request (gotcha #152).
+// With every worker-backed feature off the mode never asks; highlighting is
+// Monarch's and does not need it, and `mongosh` reports syntax errors on run.
+monaco.languages.typescript.javascriptDefaults.setModeConfiguration({
+  completionItems: false,
+  hovers: false,
+  documentSymbols: false,
+  definitions: false,
+  references: false,
+  documentHighlights: false,
+  rename: false,
+  diagnostics: false,
+  documentRangeFormattingEdits: false,
+  signatureHelp: false,
+  onTypeFormattingEdits: false,
+  codeActions: false,
+  inlayHints: false,
+});
+
 loader.config({ monaco });
 // Eagerly initialize so the first time the editor mounts it doesn't fall
 // back to the CDN loader race. We also register the custom theme

@@ -9,12 +9,15 @@
 //! - [`session`] — the PTY sessions and their registry.
 //! - [`shell`] — which shell a plain terminal starts.
 //! - [`mongosh`] — finding `mongosh` and the URI it signs in with.
+//! - [`oneshot`] — running a script tab's `mongosh` script once, without a
+//!   PTY (ADR #151).
 //! - [`answer`] — answering a question a child asks at startup, unseen.
 //! - [`utf8`] — decoding output read in arbitrary chunks.
 
 pub mod answer;
 pub mod download;
 pub mod mongosh;
+pub mod oneshot;
 pub mod session;
 pub mod shell;
 mod utf8;

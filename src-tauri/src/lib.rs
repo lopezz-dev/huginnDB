@@ -335,6 +335,9 @@ pub fn run() {
             // The config declares the main window undecorated; macOS takes its
             // native frame back before the window is ever painted.
             window_chrome::adapt_main_window(app);
+            // Script files a crashed run left behind (ADR #151); before any
+            // window can start a new one.
+            terminal::oneshot::sweep_leftovers();
             // Before anything can reach a database for an AI: an inline
             // policy is in force from here, one on a share blocks until its
             // first read (`policy::install`).
@@ -651,6 +654,7 @@ pub fn run() {
             commands::terminal::terminal_environment,
             commands::terminal::terminal_open_shell,
             commands::terminal::terminal_open_mongosh,
+            commands::mongosh_script::run_mongosh_script,
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,

@@ -842,7 +842,26 @@ export type TabKind =
   | "security"
   | "view"
   | "aggregation"
-  | "indexes";
+  | "indexes"
+  /** A `mongosh` script, run once by the backend (ADR #151). MongoDB only;
+   *  its body lives in `query`, like a query tab's. */
+  | "script";
+
+/** How a script tab's run ended (`ScriptEnd` in `terminal::oneshot`). */
+export type ScriptEnd =
+  | { kind: "exited"; code: number }
+  | { kind: "stopped" }
+  | { kind: "killed" };
+
+/** What one run of a script tab printed (`run_mongosh_script`). */
+export interface ScriptOutcome {
+  stdout: string;
+  stderr: string;
+  end: ScriptEnd;
+  /** Output past the backend's cap was dropped. */
+  truncated: boolean;
+  durationMs: number;
+}
 
 /** New-table vs edit-existing for a structure tab. Reused as-is for view
  *  tabs ("new" view vs "edit" an existing one) — same semantics, no need

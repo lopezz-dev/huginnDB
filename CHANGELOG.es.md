@@ -10,6 +10,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Añadido
 
+- **Abrir y ejecutar scripts de `mongosh` sobre una base de datos MongoDB.** Al
+  hacer clic derecho sobre una base de datos aparecen **Abrir archivo de script
+  de mongosh** (`.js` / `.mongodb`) y **Nuevo script de mongosh**. El script se
+  abre en una pestaña propia, y **Ejecutar script** lo ejecuta una vez en
+  `mongosh`, con la sesión de la conexión y sobre esa base de datos. Las
+  variables, los bucles, `forEach` y `printjson` funcionan igual que si
+  ejecutaras tú el archivo en `mongosh`, que es como suelen ser los scripts que
+  escribe una herramienta de IA. Lo que imprime el script aparece debajo, con el
+  código de salida o el error de `mongosh`, y **Detener** termina una ejecución
+  que no acaba nunca. Un script se ofrece y se rechaza exactamente donde el
+  `mongosh` del terminal, y ni el panel de IA ni el conector MCP pueden
+  ejecutar uno. Ver ADR #151.
+
 - **VPN, primera pieza: el agente que ejecutará una sesión VPN** (#373). Aún
   no se ve en la aplicación. `huginndb-vpn` es un programa aparte que ejecuta
   una sesión OpenVPN sin adaptador de red, sin permisos de administrador y sin

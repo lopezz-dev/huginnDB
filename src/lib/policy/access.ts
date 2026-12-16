@@ -226,6 +226,35 @@ export function usePolicyColumns(
   }, [rel, documentMode, t]);
 }
 
+/**
+ * What `mongosh` asks of the policy (`guard::mongosh`): free text with every
+ * verb, because inside it anything is reachable and nothing can be checked.
+ * The terminal's `mongosh` and a script tab's run (ADR #151) ask exactly this,
+ * so they lock — and the backend refuses — in the same places.
+ */
+export const MONGOSH_NEEDS: readonly PolicyNeed[] = [
+  "freeSql",
+  "insert",
+  "update",
+  "delete",
+  "ddl",
+];
+
+/** The first reason `lock` gives against {@link MONGOSH_NEEDS}, or `null`
+ *  when `mongosh` may run. Pure over a locker, so a menu can use its own. */
+export function mongoshLockWith(lock: (need: PolicyNeed) => string | null): string | null {
+  for (const need of MONGOSH_NEEDS) {
+    const reason = lock(need);
+    if (reason !== null) return reason;
+  }
+  return null;
+}
+
+/** {@link mongoshLockWith} for one connection. */
+export function useMongoshLock(connectionId: string | null | undefined): string | null {
+  return mongoshLockWith(usePolicyLocker(connectionId));
+}
+
 /** The lock on one need — {@link usePolicyLocker} for a single control. */
 export function usePolicyLock(
   connectionId: string | null | undefined,
@@ -271,6 +300,10 @@ export function tabNeed(tab: {
     // backend's to judge (ADR #145).
     case "query":
       return { need: "freeRead", relation: null };
+    // A `mongosh` script (ADR #151): nothing in it can be judged, so it opens
+    // only where free text with any verb may run — the run asks the rest.
+    case "script":
+      return { need: "freeSql", relation: null };
     case "security":
       return { need: "monitor", relation: null };
     // Creating a table or view has no relation yet to read; what it needs is

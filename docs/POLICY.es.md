@@ -286,7 +286,9 @@ contra la política. Por eso a una persona solo se le ofrece en una conexión
 donde su rol permite consultas libres con `select`, `insert`, `update`,
 `delete` y `ddl` — y HuginnDB se niega a abrirlo en otro caso, muestre lo que
 muestre la interfaz. Un shell normal en el mismo panel no lleva ninguna
-credencial y no se ve afectado.
+credencial y no se ve afectado. Una **pestaña de script** (un archivo `.js`
+que se ejecuta una vez en `mongosh`) pide exactamente lo mismo que el terminal
+y se rechaza en los mismos sitios.
 
 ### Conexiones que la política no nombra
 

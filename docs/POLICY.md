@@ -268,7 +268,9 @@ or dropped, and nothing typed into it can be checked against the policy. So it
 is offered to a person only on a connection where their role allows free-form
 queries with `select`, `insert`, `update`, `delete` and `ddl` — and HuginnDB
 refuses to start it otherwise, whatever the interface shows. A plain shell in
-the same panel carries no credential and is not affected.
+the same panel carries no credential and is not affected. A **script tab**
+(a `.js` file run once in `mongosh`) asks exactly what the terminal asks and is
+refused in the same places.
 
 ### Connections the policy does not name
 

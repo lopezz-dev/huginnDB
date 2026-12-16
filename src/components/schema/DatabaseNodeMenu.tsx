@@ -36,6 +36,7 @@ import { notify } from "@/lib/notify";
 import { usePolicyLocker } from "@/lib/policy/access";
 import { pickAndSplitSqlFile } from "@/lib/sql/pickSqlFile";
 import { openQueryTab } from "@/lib/tabs/openQueryTab";
+import { openScriptTab, pickScriptFile } from "@/lib/tabs/openScriptTab";
 import { openSecurityTab } from "@/lib/tabs/openSecurityTab";
 import { useSchema } from "@/stores/session/schema";
 import { useTabs } from "@/stores/session/tabs";
@@ -119,6 +120,28 @@ export function DatabaseNodeMenu({
     openQueryTab(id);
   };
 
+  // A `mongosh` script on this database (ADR #151). The file is picked
+  // before the id is resolved, so cancelling the picker opens no pool.
+  const newScriptHere = async () => {
+    const id = await resolveTargetId();
+    if (!id) return;
+    openScriptTab(id);
+  };
+
+  const openScriptHere = async () => {
+    let picked: Awaited<ReturnType<typeof pickScriptFile>>;
+    try {
+      picked = await pickScriptFile(t);
+    } catch (e) {
+      notify.error(t("schema.openScript.failed"), { description: String(e) });
+      return;
+    }
+    if (!picked) return;
+    const id = await resolveTargetId();
+    if (!id) return;
+    openScriptTab(id, picked);
+  };
+
   const createTableHere = async () => {
     const id = await resolveTargetId();
     if (!id) return;
@@ -195,6 +218,14 @@ export function DatabaseNodeMenu({
               exportDatabase: () => void exportThisDatabase(),
               importSql: () => void importSqlHere(),
               drop: () => void onDrop(),
+              ...(driver === "mongodb"
+                ? {
+                    mongoshScript: {
+                      newScript: () => void newScriptHere(),
+                      openScript: () => void openScriptHere(),
+                    },
+                  }
+                : {}),
             },
           })
         }
