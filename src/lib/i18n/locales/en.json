@@ -472,7 +472,9 @@
         "table": "table",
         "view": "view",
         "collection": "collection"
-      }
+      },
+      "newScript": "New mongosh script",
+      "openScript": "Open mongosh script file"
     },
     "rename": {
       "title": "Rename table",
@@ -606,7 +608,11 @@
       "success": "Import finished — {{count}} document(s) inserted."
     },
     "security": "Security",
-    "filterScopedToConnection": "Searching in {{name}} only"
+    "filterScopedToConnection": "Searching in {{name}} only",
+    "openScript": {
+      "pickTitle": "Open mongosh script",
+      "failed": "Could not read the script file"
+    }
   },
   "security": {
     "title": "Security",
@@ -1312,7 +1318,8 @@
     "emptyConnectFirst": "Select or create a connection to begin.",
     "detachedUnavailable": "This tab is no longer available.",
     "aggregationSuffix": "aggregation",
-    "indexesSuffix": "indexes"
+    "indexesSuffix": "indexes",
+    "mongoScriptFileName": "script.js"
   },
   "tabSwitcher": {
     "title": "Switch tab",
@@ -4734,5 +4741,24 @@
       "stopFailed": "Could not disconnect the VPN {{name}}",
       "footnote": "A VPN stays up for two minutes after its last connection closes, so reopening one does not sign in again."
     }
+  },
+  "script": {
+    "run": "Run script",
+    "runTitle": "Run the whole script once with mongosh ({{shortcut}})",
+    "runTitleUnbound": "Run the whole script once with mongosh",
+    "hint": "Runs once in mongosh, signed in as this connection. Anything the script writes is written.",
+    "running": "Running in mongosh",
+    "empty": "Run the script to see what it prints.",
+    "couldNotRun": "The script did not run",
+    "status": {
+      "ok": "Finished in {{ms}} ms",
+      "failed": "Failed with exit code {{code}} after {{ms}} ms",
+      "stopped": "Stopped after {{ms}} ms. Whatever it had already written stays written.",
+      "killed": "mongosh was ended from outside after {{ms}} ms"
+    },
+    "truncated": "Output cut at 4 MB",
+    "noOutput": "The script printed nothing. Use print() or printjson() to show results.",
+    "copyOutput": "Copy output",
+    "copied": "Output copied"
   }
 }

@@ -20,6 +20,7 @@ pub mod json_schemas;
 pub mod mcp;
 pub mod mongo;
 pub mod mongo_indexes;
+pub mod mongosh_script;
 pub mod origin_doc;
 pub mod origins;
 pub mod paste;

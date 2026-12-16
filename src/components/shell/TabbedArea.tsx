@@ -42,6 +42,7 @@ import {
 import { EmptyWatermark } from "@/components/shell/EmptyWatermark";
 import { WorkspaceTab } from "@/components/shell/WorkspaceTab";
 import { AggregationTab } from "@/components/aggregation/AggregationTab";
+import { ScriptTab } from "@/components/script/ScriptTab";
 import { TableDataTab } from "@/components/grid/TableDataTab";
 import { MongoIndexesTab } from "@/components/indexes/MongoIndexesTab";
 import { QueryEditorTab } from "@/components/query/QueryEditorTab";
@@ -162,6 +163,15 @@ function QueryPanel(props: IDockviewPanelProps<QueryPanelParams>) {
   );
 }
 
+function ScriptPanel(props: IDockviewPanelProps<QueryPanelParams>) {
+  const { tabId, connectionId } = props.params;
+  return (
+    <Gated connectionId={connectionId} tab={{ kind: "script" }}>
+      <ScriptTab tabId={tabId} connectionId={connectionId} />
+    </Gated>
+  );
+}
+
 function SecurityPanel(props: IDockviewPanelProps<QueryPanelParams>) {
   const { tabId, connectionId } = props.params;
   return (
@@ -243,6 +253,7 @@ function IndexesPanel(props: IDockviewPanelProps<IndexesPanelParams>) {
 const INNER_COMPONENTS = {
   table: TablePanel,
   query: QueryPanel,
+  script: ScriptPanel,
   structure: StructurePanel,
   view: ViewPanel,
   aggregation: AggregationPanel,

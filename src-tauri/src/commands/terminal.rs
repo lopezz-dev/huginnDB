@@ -241,12 +241,35 @@ pub fn terminal_open_mongosh(
     if let Some(db) = database.as_deref().filter(|d| !d.is_empty()) {
         crate::commands::guard::database(state.inner(), &connection_id, db)?;
     }
-    let state = state.inner();
+    let (program, uri) = mongosh_sign_in(state.inner(), &connection_id)?;
+    let mut cmd = terminal::mongosh::command(&program, &uri, database.as_deref());
+    terminal::prepare(&mut cmd);
+    terminals.spawn(
+        cmd,
+        cols,
+        rows,
+        Owner {
+            window: window.label().to_string(),
+            connection_id: Some(connection_id),
+        },
+        terminal::mongosh::startup_answer(),
+        sink(on_event),
+    )
+}
 
-    // The open pool is the source of truth for how to sign in: its password
-    // and its tunnel. Requiring one also means the panel never dials a
-    // server the explorer has not.
-    match state.pool_for(&connection_id) {
+/// The `mongosh` to start and the URI it signs in with, for the open
+/// top-level connection `connection_id` — the one answer for the terminal and
+/// for a script tab's one-shot run (ADR #151), so neither builds a URI of its
+/// own. The caller has already asked the policy.
+///
+/// The open pool is the source of truth for how to sign in: its password and
+/// its tunnel. Requiring one also means nothing dials a server the explorer
+/// has not (ADR #107).
+pub(crate) fn mongosh_sign_in(
+    state: &AppState,
+    connection_id: &str,
+) -> AppResult<(std::path::PathBuf, String)> {
+    match state.pool_for(connection_id) {
         Ok(DbPool::Mongo(_)) => {}
         Ok(_) => {
             return Err(AppError::InvalidInput(
@@ -270,7 +293,7 @@ pub fn terminal_open_mongosh(
     let cached = state
         .session_secrets
         .read()
-        .get(&connection_id)
+        .get(connection_id)
         .and_then(|s| s.password.clone());
     let password = match cached {
         Some(pw) => pw,
@@ -279,25 +302,13 @@ pub fn terminal_open_mongosh(
     let tunnel_port = state
         .connections
         .read()
-        .route(&connection_id)
+        .route(connection_id)
         .map(|route| route.local_port());
     let uri = terminal::mongosh::launch_uri(&profile, &password, tunnel_port)?;
 
     let mongosh_override = state.prefs.read().terminal.mongosh_path.clone();
     let program = terminal::mongosh::locate(&mongosh_override)?;
-    let mut cmd = terminal::mongosh::command(&program, &uri, database.as_deref());
-    terminal::prepare(&mut cmd);
-    terminals.spawn(
-        cmd,
-        cols,
-        rows,
-        Owner {
-            window: window.label().to_string(),
-            connection_id: Some(connection_id),
-        },
-        terminal::mongosh::startup_answer(),
-        sink(on_event),
-    )
+    Ok((program, uri))
 }
 
 /// Keystrokes and pastes. Async and off the runtime: a child that is not

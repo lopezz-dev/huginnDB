@@ -30,7 +30,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { useSettingsDialog } from "@/components/settings/useSettingsDialog";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { usePolicyLocker } from "@/lib/policy/access";
+import { useMongoshLock } from "@/lib/policy/access";
 import { mongoshTarget } from "@/lib/terminal/target";
 import type { TerminalEnvironment } from "@/lib/terminal/types";
 import { usePreferences, selectTerminalPrefs } from "@/stores/preferences/preferences";
@@ -45,10 +45,6 @@ import { MongoshDownload } from "./MongoshDownload";
 const TerminalView = lazy(() =>
   import("./TerminalView").then((m) => ({ default: m.TerminalView })),
 );
-
-/** Free text with every verb is what `mongosh` asks of the policy
- *  (`guard::mongosh`); the first of these that is locked is the reason. */
-const MONGOSH_NEEDS = ["freeSql", "insert", "update", "delete", "ddl"] as const;
 
 /**
  * What this machine can start, fetched when the panel first shows and again
@@ -97,10 +93,9 @@ export function TerminalPanel({ visible }: { visible: boolean }) {
   );
   const resolved = mongoshTarget(selectedConnectionId, focusedTabConnectionId, profiles, active);
   const target = "target" in resolved ? resolved.target : null;
-  const lockOf = usePolicyLocker(target?.connectionId ?? null);
-  const policyLock = target
-    ? (MONGOSH_NEEDS.map((need) => lockOf(need)).find((reason) => reason !== null) ?? null)
-    : null;
+  // What `mongosh` asks of the policy, shared with a script tab (ADR #151).
+  const mongoshLock = useMongoshLock(target?.connectionId ?? null);
+  const policyLock = target ? mongoshLock : null;
 
   /**
    * `mongosh` is offered at all only while the workspace is on a connected
