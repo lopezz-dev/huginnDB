@@ -213,7 +213,8 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
   const setStoreOpen = useSettingsDialog((s) => s.setOpen);
   const section = useSettingsDialog((s) => s.section);
   const setSection = useSettingsDialog((s) => s.setSection);
-  const openAtPref = useSettingsDialog((s) => s.openAtPref);
+  const jumpTo = useSettingsDialog((s) => s.jumpTo);
+  const pendingJump = useSettingsDialog((s) => s.pendingJump);
   const showUpdateDot = useUpdateStore(selectUpdateNotificationVisible);
   const prefs = usePreferences((s) => s.prefs);
   const resetPrefs = usePreferences((s) => s.resetPrefs);
@@ -262,6 +263,19 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
   // never changes and never re-renders a section.
   const discard = useDiscardGuard(false, handleOpenChange);
 
+  // A jump asked for from outside while Settings is open (a menu, the palette,
+  // a shortcut) waits here for the same question the rail asks — see
+  // `pendingJump` in the store. Taken before asking, so refusing simply drops it.
+  useEffect(() => {
+    if (!pendingJump) return;
+    const jump = useSettingsDialog.getState().takePendingJump();
+    if (!jump) return;
+    discard.guard(() => {
+      setQuery("");
+      jumpTo(jump.section, jump.prefId ?? undefined);
+    });
+  }, [pendingJump, discard, jumpTo]);
+
   const modifiedBySection = useMemo(() => {
     const out: Partial<Record<SettingsSection, PrefId[]>> = {};
     for (const id of SECTION_ORDER) {
@@ -305,7 +319,7 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
   const pickSetting = (entry: SettingEntry) => {
     const go = () => {
       setQuery("");
-      openAtPref(entry.section, entry.prefId);
+      jumpTo(entry.section, entry.prefId);
     };
     if (entry.section === section) go();
     else discard.guard(go);

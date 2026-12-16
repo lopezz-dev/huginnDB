@@ -1270,6 +1270,7 @@
       "keys": "Keys",
       "keysRaw": "Edit as text",
       "keysForm": "Edit as fields",
+      "keysFormLosesRaw": "The fields can't hold these keys exactly as written. Switching to fields drops the text and starts from what the fields can show.",
       "fieldPlaceholder": "field path, e.g. customData.format",
       "addKey": "Add key",
       "removeKey": "Remove this key",

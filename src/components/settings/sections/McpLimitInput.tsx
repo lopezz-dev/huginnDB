@@ -7,13 +7,15 @@
  * case is an empty field rather than every row restating the same number.
  * Saved on blur or Enter rather than per keystroke: typing "500" would
  * otherwise write 5, then 50, then 500 — three disk writes and three toasts.
- * A value that is not a limit is put back rather than saved.
+ * A value that is not a limit is put back rather than saved. Unmounting
+ * mid-edit commits too (`useCommitOnUnmount`).
  */
 
 import { useEffect, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useCommitOnUnmount } from "@/lib/useCommitOnUnmount";
 
 export function McpLimitInput({
   value,
@@ -52,6 +54,9 @@ export function McpLimitInput({
     }
     if (parsed !== (value ?? null)) onChange(parsed);
   }
+  // Closing Settings mid-edit saves the value instead of losing it; a value
+  // that is not a limit is simply not saved (`setDraft` is moot by then).
+  useCommitOnUnmount(commit);
 
   return (
     <Input

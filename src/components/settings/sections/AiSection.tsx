@@ -52,6 +52,7 @@ import {
 } from "@/stores/preferences/preferences";
 import { useSettingsDialog } from "@/components/settings/useSettingsDialog";
 import { useReportDirty, useScopeGuard } from "@/lib/discardGuard";
+import { useCommitOnUnmount } from "@/lib/useCommitOnUnmount";
 import type { AiProbeReport, ConnectionProfile } from "@/types";
 import { ConnectionTreeCard } from "./ConnectionTreeCard";
 import { PrefGroup } from "./PrefGroup";
@@ -161,6 +162,10 @@ export function AiSection() {
         .catch(() => {});
     }
   }
+
+  // Escape or the scrim closing Settings may beat the textarea's blur: save
+  // what is on screen then too (`saveNotes` is a no-op when nothing changed).
+  useCommitOnUnmount(() => void saveNotes());
 
   /** The connections a note could be written for: the ones it can reach. */
   const notable = useMemo(

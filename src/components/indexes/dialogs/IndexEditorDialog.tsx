@@ -55,6 +55,7 @@ import {
 } from "@/lib/mongo/indexKeys";
 import { cn } from "@/lib/utils";
 import { useDiscardGuard } from "@/lib/discardGuard";
+import { confirmDiscard } from "@/lib/confirmDestructive";
 import type { MongoIndexInfo, NewMongoIndexSpec } from "@/types";
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 
@@ -279,10 +280,18 @@ export function IndexEditorDialog({
                     return;
                   }
                   // Back to the form drops whatever the raw text says that
-                  // the rows do not, so that direction asks when it would
-                  // lose something.
-                  if (rawKeys === keyRowsToSource(rows)) setRaw(false);
-                  else discard.guard(() => setRaw(false));
+                  // the rows do not, so that direction asks whenever the text
+                  // differs from the rows — not only when the form is dirty:
+                  // an index that opened raw because the picker cannot express
+                  // it is clean, and used to lose its keys here silently. Its
+                  // own message, since this is about the text, not the dialog.
+                  if (rawKeys === keyRowsToSource(rows)) {
+                    setRaw(false);
+                    return;
+                  }
+                  void confirmDiscard(
+                    t("indexes.editor.keysFormLosesRaw"),
+                  ).then((ok) => ok && setRaw(false));
                 }}
               >
                 {raw
