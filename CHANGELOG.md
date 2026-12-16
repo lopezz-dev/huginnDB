@@ -20,6 +20,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   as either protected or having nothing to lose, and a test refuses a new one
   that is neither. See ADR #153.
 
+- **The rest of the unsaved-changes protection.** A menu, the command palette
+  or a shortcut that sends Settings to another section while it is open now
+  asks first when the section on screen has an unsaved draft. Fields in
+  Settings that save themselves — AI notes, the terminal paths, MCP limits, a
+  JSON Schema's name and description — now save when Settings closes, where
+  closing it before the field lost focus (or within the short delay before a
+  schema's name is saved) used to drop the last edit; saving a schema's body in
+  that delay could also revert it. Leaving the index editor's text mode for
+  fields now always asks when the text would be lost, including for an index
+  that opened as text because the fields cannot show it. See ADR #153.
+
 - **Open and run `mongosh` scripts on a MongoDB database.** Right-click a
   database for **Open mongosh script file** (`.js` / `.mongodb`) or **New
   mongosh script**. The script opens in a tab of its own, and **Run script**

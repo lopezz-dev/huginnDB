@@ -32,7 +32,7 @@
  * first: each of them replaces the draft on screen.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Editor from "@monaco-editor/react";
 import {
@@ -69,6 +69,7 @@ import { SCHEMA_TEMPLATES } from "@/lib/jsonSchema/templates";
 import { tryFormat } from "@/lib/grid/detectContentType";
 import { confirmDiscard, confirmIrreversible } from "@/lib/confirmDestructive";
 import { useReportDirty } from "@/lib/discardGuard";
+import { useCommitOnUnmount } from "@/lib/useCommitOnUnmount";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import type { JsonSchemaBinding, JsonSchemaMatch } from "@/types";
@@ -135,9 +136,19 @@ export function JsonSchemasSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
 
+  /** The name/description save the debounce below is waiting to run, so an
+   *  unmount inside the 400 ms (Settings closed, section switched) runs it
+   *  instead of dropping it with the timer. Replaced on every keystroke, so
+   *  it always carries the latest edit. */
+  const pendingMetaSave = useRef<(() => void) | null>(null);
+  useCommitOnUnmount(() => pendingMetaSave.current?.());
+
   // Flush a debounced name/description edit. Guarded on an actual difference so
   // merely selecting an entry never writes.
   useEffect(() => {
+    // A re-run replaces the pending save (a keystroke) or drops it (another
+    // entry selected — the old behaviour); only an unmount flushes it.
+    pendingMetaSave.current = null;
     if (!selected) return;
     const trimmed = name.trim();
     const nextDescription = description.trim() || null;
@@ -147,13 +158,21 @@ export function JsonSchemasSection() {
     ) {
       return;
     }
-    const timer = window.setTimeout(() => {
+    const save = () =>
       void saveSchema({
         id: selected.id,
         name: trimmed || selected.name,
         description: nextDescription,
-        body: selected.body,
+        // Read at save time: a body saved inside the debounce window must not
+        // be written back to what it was when the timer started.
+        body:
+          useJsonSchemas.getState().schemas.find((x) => x.id === selected.id)
+            ?.body ?? selected.body,
       });
+    pendingMetaSave.current = save;
+    const timer = window.setTimeout(() => {
+      pendingMetaSave.current = null;
+      save();
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -19,6 +19,16 @@
  *
  * So an editor reached from somewhere else (a connection's banner) leaves
  * Settings closed on the way out, as it found it.
+ *
+ * **A jump from outside while Settings is open is a request, not a move.**
+ * Changing section unmounts the one on screen, and a section can hold an
+ * unsaved draft (ADR #153). `openAt`/`openAtPref` — the menus, the palette, a
+ * shortcut such as the lock key sending the user to Security — are called by
+ * code that knows nothing about that draft, so while Settings is open on
+ * another section they park the target in `pendingJump`. `SettingsDialog`
+ * takes it and runs it through its discard guard; refusing leaves the user
+ * where they were. The dialog's own rail and search results already ask
+ * before moving, so they use `jumpTo`, which moves at once.
  */
 
 import { create } from "zustand";
@@ -44,6 +54,11 @@ export type SettingsSection =
   | "policy"
   | "about";
 
+export interface SettingsJump {
+  section: SettingsSection;
+  prefId: PrefId | null;
+}
+
 interface SettingsDialogState {
   open: boolean;
   section: SettingsSection;
@@ -64,6 +79,9 @@ interface SettingsDialogState {
   /** The section to return to while a full-screen editor opened from Settings
    *  has it put aside (`suspend`); `null` otherwise. */
   suspendedAt: SettingsSection | null;
+  /** A section change asked for from outside while Settings was open on
+   *  another section, waiting for `SettingsDialog`'s discard guard. */
+  pendingJump: SettingsJump | null;
   openAt: (section?: SettingsSection) => void;
   /** Open `section` and highlight the row registered under `prefId`. */
   openAtPref: (section: SettingsSection, prefId: PrefId) => void;
@@ -75,6 +93,12 @@ interface SettingsDialogState {
   /** Reopen Settings where `suspend` left it. Does nothing if it did not. */
   resume: () => void;
   setSection: (section: SettingsSection) => void;
+  /** Move to `section` (highlighting `prefId`, if given) at once. For the
+   *  dialog itself, after its guard has agreed — never for outside callers,
+   *  which go through `openAt`/`openAtPref`. */
+  jumpTo: (section: SettingsSection, prefId?: PrefId) => void;
+  /** Hand `pendingJump` to its consumer, clearing it. */
+  takePendingJump: () => SettingsJump | null;
   clearHighlight: () => void;
   requestSearchFocus: () => void;
 }
@@ -85,17 +109,27 @@ export const useSettingsDialog = create<SettingsDialogState>()((set, get) => ({
   highlightPrefId: null,
   searchFocusRequest: 0,
   suspendedAt: null,
+  pendingJump: null,
   // Any explicit open or close supersedes a pending return.
   openAt: (section) =>
-    set((s) => ({
-      open: true,
-      section: section ?? s.section,
-      highlightPrefId: null,
-      suspendedAt: null,
-    })),
+    set((s) =>
+      s.open && section && section !== s.section
+        ? { pendingJump: { section, prefId: null } }
+        : {
+            open: true,
+            section: section ?? s.section,
+            highlightPrefId: null,
+            suspendedAt: null,
+          },
+    ),
   openAtPref: (section, prefId) =>
-    set({ open: true, section, highlightPrefId: prefId, suspendedAt: null }),
-  setOpen: (open) => set({ open, suspendedAt: null }),
+    set((s) =>
+      s.open && section !== s.section
+        ? { pendingJump: { section, prefId } }
+        : { open: true, section, highlightPrefId: prefId, suspendedAt: null },
+    ),
+  setOpen: (open) =>
+    set(open ? { open, suspendedAt: null } : { open, suspendedAt: null, pendingJump: null }),
   suspend: () => {
     const { open, section } = get();
     if (!open) return false;
@@ -111,6 +145,13 @@ export const useSettingsDialog = create<SettingsDialogState>()((set, get) => ({
   // Switching section by hand abandons any pending highlight: the user is
   // navigating somewhere else, and a stale flash on return would be noise.
   setSection: (section) => set({ section, highlightPrefId: null }),
+  jumpTo: (section, prefId) =>
+    set({ section, highlightPrefId: prefId ?? null }),
+  takePendingJump: () => {
+    const jump = get().pendingJump;
+    if (jump) set({ pendingJump: null });
+    return jump;
+  },
   clearHighlight: () => set({ highlightPrefId: null }),
   requestSearchFocus: () =>
     set((s) => ({ searchFocusRequest: s.searchFocusRequest + 1 })),

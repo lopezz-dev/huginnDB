@@ -6,7 +6,7 @@
  * It lists and navigates; it never renders the controls themselves. A second,
  * search-only copy of each control is exactly the kind of duplicate that drifts
  * — the row the user lands on is the one place a setting is edited, and the
- * jump reuses the command palette's `openAtPref` path so it scrolls and flashes
+ * jump reuses the store's `jumpTo` path so it scrolls and flashes
  * the same way.
  */
 

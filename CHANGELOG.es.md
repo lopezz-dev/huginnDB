@@ -23,6 +23,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   protegido o sin nada que perder, y un test rechaza uno nuevo que no sea
   ninguna de las dos cosas. Ver ADR #153.
 
+- **El resto de la protección de cambios sin guardar.** Si un menú, la paleta
+  de comandos o un atajo llevan Ajustes a otra sección mientras está abierto,
+  ahora pregunta antes cuando la sección que tienes delante tiene un borrador
+  sin guardar. Los campos de Ajustes que se guardan solos (notas de la IA, rutas
+  del terminal, límites del MCP, nombre y descripción de un JSON Schema) ahora
+  guardan al cerrarse Ajustes. Antes, cerrarlo antes de salir del campo, o
+  durante la breve espera antes de guardar el nombre de un esquema, perdía la
+  última edición, y guardar el cuerpo del esquema durante esa espera podía
+  devolverlo a su versión anterior. Pasar del modo texto a campos en el editor
+  de índices pregunta siempre que se vaya a perder el texto, también en un
+  índice que se abrió como texto porque los campos no pueden mostrarlo. Ver
+  ADR #153.
+
 - **Abrir y ejecutar scripts de `mongosh` sobre una base de datos MongoDB.** Al
   hacer clic derecho sobre una base de datos aparecen **Abrir archivo de script
   de mongosh** (`.js` / `.mongodb`) y **Nuevo script de mongosh**. El script se

@@ -28,6 +28,7 @@ import {
 import { useMongoshDownload } from "@/stores/session/mongoshDownload";
 import { PrefGroup } from "./PrefGroup";
 import { PrefRow } from "./PrefRow";
+import { useCommitOnUnmount } from "@/lib/useCommitOnUnmount";
 
 /** A path field that commits when the user is done with it. */
 function PathInput({
@@ -47,6 +48,8 @@ function PathInput({
     const next = draft.trim();
     if (next !== value) onCommit(next);
   };
+  // Closing Settings before the field blurs still saves the path.
+  useCommitOnUnmount(commit);
   return (
     <Input
       id={id}

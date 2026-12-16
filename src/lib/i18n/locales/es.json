@@ -1270,6 +1270,7 @@
       "keys": "Claves",
       "keysRaw": "Editar como texto",
       "keysForm": "Editar como campos",
+      "keysFormLosesRaw": "Los campos no pueden representar estas claves tal como están escritas. Al pasar a campos se pierde el texto y se empieza por lo que los campos pueden mostrar.",
       "fieldPlaceholder": "ruta del campo, p. ej. customData.format",
       "addKey": "Añadir clave",
       "removeKey": "Quitar esta clave",
