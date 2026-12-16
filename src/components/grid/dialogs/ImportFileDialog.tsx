@@ -46,6 +46,7 @@ import {
   type ImportMapping,
 } from "@/lib/transfer/importMapping";
 import { useAsyncSubmit } from "@/lib/useAsyncSubmit";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import type {
   ColumnInfo,
   ImportPreview,
@@ -93,6 +94,10 @@ export function ImportFileDialog({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [columns, setColumns] = useState<ColumnInfo[] | null>(null);
   const [mapping, setMapping] = useState<ImportMapping | null>(null);
+  /** The mapping the dialog last proposed on its own (`defaultMapping` for
+   *  the file as currently read) — the baseline a hand-made mapping is
+   *  compared with. */
+  const [proposed, setProposed] = useState<ImportMapping | null>(null);
   const { submitting, error, run, clearError } = useAsyncSubmit();
   const relation = useMemo(() => ({ schema, name: table }), [schema, table]);
   const policy = usePolicyColumns(connectionId, relation);
@@ -155,8 +160,25 @@ export function ImportFileDialog({
   useEffect(() => {
     if (!preview || !columns) return;
     const fresh = defaultMapping(tableColumns, preview.columns, policy.insert);
+    setProposed(fresh);
     setMapping((prev) => carryMapping(prev, fresh, preview.columns.length));
   }, [preview, columns, tableColumns, policy.insert]);
+
+  // What the person has set up by hand: a mapping that is no longer the
+  // proposed one, or a read option moved off its default. The file itself is
+  // not counted — picking it again costs one dialog, not the work. Both
+  // mappings are built from the same `tableColumns`, so their key order
+  // matches and a stringify compares them.
+  const dirty =
+    (mapping !== null &&
+      proposed !== null &&
+      JSON.stringify(mapping) !== JSON.stringify(proposed)) ||
+    delimiter !== "" ||
+    sheet !== undefined ||
+    !hasHeader ||
+    !emptyAsNull;
+  // A finished import closes through `onOpenChange` directly.
+  const discard = useDiscardGuard(dirty, onOpenChange);
 
   const sources = useMemo(
     () => (mapping ? toColumnSources(tableColumns, mapping) : []),
@@ -166,11 +188,16 @@ export function ImportFileDialog({
   const changeFile = useCallback(async () => {
     const picked = await pickImportFile(t("dataGrid.importFile.pickTitle"));
     if (!picked) return;
-    setDelimiter("");
-    setSheet(undefined);
-    setMapping(null);
-    setPath(picked);
-  }, [t]);
+    // Another file throws the hand-made mapping away, so it asks first —
+    // after the picker, so a cancelled pick asks nothing.
+    discard.guard(() => {
+      setDelimiter("");
+      setSheet(undefined);
+      setMapping(null);
+      setProposed(null);
+      setPath(picked);
+    });
+  }, [t, discard]);
 
   const submit = useCallback(() => {
     if (!preview || sources.length === 0) return;
@@ -218,7 +245,7 @@ export function ImportFileDialog({
   const isXlsx = preview?.format === "xlsx";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel" className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("dataGrid.importFile.title", { table })}</DialogTitle>
@@ -408,7 +435,7 @@ export function ImportFileDialog({
           )}
         </DialogBody>
         <DialogActions
-          onCancel={() => onOpenChange(false)}
+          onCancel={discard.requestClose}
           cancelLabel={t("common.cancel")}
           onConfirm={submit}
           confirming={submitting}

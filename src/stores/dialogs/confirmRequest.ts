@@ -17,7 +17,9 @@
 
 import { create } from "zustand";
 
-export type ConfirmTone = "destructive" | "irreversible";
+/** `discard` is a form's unsaved edits (`confirmDiscard`): it gets its own
+ *  title and labels, and no destructive colour. */
+export type ConfirmTone = "destructive" | "irreversible" | "discard";
 
 interface ConfirmRequest {
   tone: ConfirmTone;

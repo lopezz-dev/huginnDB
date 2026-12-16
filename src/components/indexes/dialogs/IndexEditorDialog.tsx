@@ -54,6 +54,7 @@ import {
   type KeyRow,
 } from "@/lib/mongo/indexKeys";
 import { cn } from "@/lib/utils";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import type { MongoIndexInfo, NewMongoIndexSpec } from "@/types";
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 
@@ -69,6 +70,41 @@ interface Props {
 }
 
 const BLANK_ROW: KeyRow = { field: "", value: "1" };
+
+/**
+ * The part of the form that would be submitted, as one comparable string —
+ * what the discard guard checks against the state the dialog opened with.
+ * `keysSource` rather than rows/raw: flipping between the form and the raw
+ * text describes the same keys and is not an edit. `advanced` (a disclosure)
+ * is left out for the same reason.
+ */
+function formSnapshot(f: {
+  keysSource: string;
+  name: string;
+  unique: boolean;
+  sparse: boolean;
+  hidden: boolean;
+  ttl: string;
+  partial: string;
+  collation: string;
+  weights: string;
+  defaultLanguage: string;
+  extra: string;
+}): string {
+  return JSON.stringify([
+    f.keysSource,
+    f.name,
+    f.unique,
+    f.sparse,
+    f.hidden,
+    f.ttl,
+    f.partial,
+    f.collation,
+    f.weights,
+    f.defaultLanguage,
+    f.extra,
+  ]);
+}
 
 export function IndexEditorDialog({
   open,
@@ -95,31 +131,50 @@ export function IndexEditorDialog({
   const [defaultLanguage, setDefaultLanguage] = useState("");
   const [extra, setExtra] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  /** `formSnapshot` of what the dialog was loaded with on open; `null` until
+   *  the first open has loaded it, so nothing counts as dirty before then. */
+  const [baseline, setBaseline] = useState<string | null>(null);
 
   // Reload the form from the index each time the dialog opens, so cancelling
   // an edit and reopening it doesn't resume the abandoned draft.
   useEffect(() => {
     if (!open) return;
     const structured = editing ? keysToRows(editing.keys) : null;
-    setRows(structured ?? [BLANK_ROW]);
-    setRawKeys(editing?.keysSource ?? "{ }");
+    const initialRows = structured ?? [BLANK_ROW];
+    const initialRawKeys = editing?.keysSource ?? "{ }";
     // An index the picker can't express opens raw rather than being quietly
     // flattened into something the picker *can* show.
-    setRaw(!!editing && structured === null);
-    setName(editing?.name ?? "");
-    setUnique(editing?.unique ?? false);
-    setSparse(editing?.sparse ?? false);
-    setHidden(editing?.hidden ?? false);
-    setTtl(
-      editing?.expireAfterSeconds != null
-        ? String(editing.expireAfterSeconds)
-        : "",
-    );
-    setPartial(editing?.partialFilterExpression ?? "");
-    setCollation(editing?.collation ?? "");
-    setWeights(editing?.weights ?? "");
-    setDefaultLanguage(editing?.defaultLanguage ?? "");
-    setExtra(editing?.extraOptions ?? "");
+    const initialRaw = !!editing && structured === null;
+    const initial = {
+      keysSource: initialRaw ? initialRawKeys : keyRowsToSource(initialRows),
+      name: editing?.name ?? "",
+      unique: editing?.unique ?? false,
+      sparse: editing?.sparse ?? false,
+      hidden: editing?.hidden ?? false,
+      ttl:
+        editing?.expireAfterSeconds != null
+          ? String(editing.expireAfterSeconds)
+          : "",
+      partial: editing?.partialFilterExpression ?? "",
+      collation: editing?.collation ?? "",
+      weights: editing?.weights ?? "",
+      defaultLanguage: editing?.defaultLanguage ?? "",
+      extra: editing?.extraOptions ?? "",
+    };
+    setRows(initialRows);
+    setRawKeys(initialRawKeys);
+    setRaw(initialRaw);
+    setName(initial.name);
+    setUnique(initial.unique);
+    setSparse(initial.sparse);
+    setHidden(initial.hidden);
+    setTtl(initial.ttl);
+    setPartial(initial.partial);
+    setCollation(initial.collation);
+    setWeights(initial.weights);
+    setDefaultLanguage(initial.defaultLanguage);
+    setExtra(initial.extra);
+    setBaseline(formSnapshot(initial));
     // Open the advanced block already expanded when the index uses any of it,
     // so an edit never hides part of what it is about to rewrite.
     setAdvanced(
@@ -139,6 +194,25 @@ export function IndexEditorDialog({
   const hasKeys = raw
     ? rawKeys.trim() !== "" && rawKeys.trim() !== "{}"
     : rows.some((r) => r.field.trim() !== "");
+
+  const dirty =
+    baseline !== null &&
+    formSnapshot({
+      keysSource,
+      name,
+      unique,
+      sparse,
+      hidden,
+      ttl,
+      partial,
+      collation,
+      weights,
+      defaultLanguage,
+      extra,
+    }) !== baseline;
+  // The caller closes through its own setter once the index is saved; that
+  // is not a discard and never passes through here.
+  const discard = useDiscardGuard(dirty, onOpenChange);
 
   const ttlSeconds = ttl.trim() === "" ? null : Number(ttl.trim());
   const ttlInvalid =
@@ -167,7 +241,7 @@ export function IndexEditorDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel" className="flex max-h-[85vh] max-w-2xl flex-col">
         <DialogHeader>
           <DialogTitle>
@@ -199,8 +273,16 @@ export function IndexEditorDialog({
                 onClick={() => {
                   // Switching into raw seeds it from the rows so the text
                   // starts as what the form was already describing.
-                  if (!raw) setRawKeys(keyRowsToSource(rows));
-                  setRaw(!raw);
+                  if (!raw) {
+                    setRawKeys(keyRowsToSource(rows));
+                    setRaw(true);
+                    return;
+                  }
+                  // Back to the form drops whatever the raw text says that
+                  // the rows do not, so that direction asks when it would
+                  // lose something.
+                  if (rawKeys === keyRowsToSource(rows)) setRaw(false);
+                  else discard.guard(() => setRaw(false));
                 }}
               >
                 {raw
@@ -384,7 +466,7 @@ export function IndexEditorDialog({
         </DialogBody>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={discard.requestClose}>
             {t("common.cancel")}
           </Button>
           <Button onClick={submit} disabled={!hasKeys || ttlInvalid || saving}>

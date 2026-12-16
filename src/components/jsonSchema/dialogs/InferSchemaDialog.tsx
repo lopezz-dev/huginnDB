@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/tauri";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { useJsonSchemas, draftBinding } from "@/stores/jsonSchemas";
 import type { CellBindingContext } from "@/stores/grid/cellEditor";
 import type { JsonSchemaInferResult } from "@/types";
@@ -113,6 +114,14 @@ export function InferSchemaDialog({
     };
   }, [open, parsed, closedObjects]);
 
+  // The name and description are typed; the draft itself is regenerated from
+  // the cell on every open, so only the two text fields (against what the
+  // open-effect seeds) count. The strict/link toggles are one click to redo.
+  const discard = useDiscardGuard(
+    name !== suggestName(binding) || description !== "",
+    onOpenChange,
+  );
+
   async function create() {
     if (!draft || !name.trim()) return;
     setSaving(true);
@@ -148,7 +157,7 @@ export function InferSchemaDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel" className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("jsonSchemas.infer.title")}</DialogTitle>
@@ -238,7 +247,7 @@ export function InferSchemaDialog({
         </DialogBody>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={discard.requestClose}>
             {t("common.cancel")}
           </Button>
           <Button

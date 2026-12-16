@@ -29,6 +29,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { TreeRow } from "@/components/ui/tree-row";
 import { api } from "@/lib/tauri";
 import { usePolicyEditor } from "@/stores/dialogs/policyEditor";
+import { useScopeGuard } from "@/lib/discardGuard";
 import { cn } from "@/lib/utils";
 import type { ConnectionPolicy, PolicyStatus, RulePolicy } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +53,7 @@ export function PolicySection() {
   const [error, setError] = useState<string | null>(null);
   const [grantsOpen, setGrantsOpen] = useState(false);
   const openEditor = usePolicyEditor((s) => s.open);
+  const guard = useScopeGuard();
 
   const load = useCallback(() => {
     api
@@ -79,7 +81,9 @@ export function PolicySection() {
               variant="outline"
               size="sm"
               icon={FilePen}
-              onClick={() => openEditor(status)}
+              // The editor puts Settings aside (ADR #101): the same question as
+              // closing it, should any section hold a draft.
+              onClick={() => guard(() => openEditor(status))}
             >
               {status.state === "unmanaged"
                 ? t("policyEditor.openCreate")

@@ -43,7 +43,11 @@ import {
   useEnvironments,
   environmentLabel,
 } from "@/stores/session/environments";
-import { useEnvironmentEditor } from "@/stores/dialogs/environmentEditor";
+import {
+  useEnvironmentEditor,
+  type EnvironmentDraft,
+} from "@/stores/dialogs/environmentEditor";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { useThemeStore } from "@/stores/preferences/theme";
 import { BUILT_IN_THEMES } from "@/lib/themes";
 import { EnvironmentAvatar } from "@/components/connection/EnvironmentAvatar";
@@ -96,6 +100,27 @@ export function EnvironmentEditorDialog() {
   /** Editing a mirrored environment's cosmetics writes a local override
    *  instead of the synced fields — see `EnvironmentDraft.originId`. */
   const isMirrored = !!editing?.originId;
+
+  // The draft as the dialog opened with it — the environment being edited, or
+  // the new-environment defaults — captured on the closed → open transition
+  // (the dialog stays mounted while closed, and the store patches `editing`
+  // in place as the user types, so it cannot serve as its own baseline).
+  // Adjusting state during render is React's sanctioned shape for this.
+  const [baseline, setBaseline] = useState<EnvironmentDraft | null>(null);
+  if (editing && !baseline) setBaseline(editing);
+  else if (!editing && baseline) setBaseline(null);
+  // Only what the user picked counts: the replicate checkboxes are seeded
+  // from the last choice and are one click to set again.
+  const dirty =
+    !!editing &&
+    !!baseline &&
+    (editing.name !== baseline.name ||
+      editing.color !== baseline.color ||
+      editing.icon !== baseline.icon ||
+      editing.themeId !== baseline.themeId);
+  const discard = useDiscardGuard(dirty, (open) => {
+    if (!open) close();
+  });
 
   /** Purely visual drop affordance on the preview tile. */
   const [dragOver, setDragOver] = useState(false);
@@ -167,7 +192,7 @@ export function EnvironmentEditorDialog() {
   }
 
   return (
-    <Dialog open={!!editing} onOpenChange={(open) => !open && close()}>
+    <Dialog open={!!editing} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel" className="max-w-sm">
         <DialogHeader>
           <DialogTitle>
@@ -370,7 +395,7 @@ export function EnvironmentEditorDialog() {
               {t("environments.clearLocalOverride")}
             </Button>
           )}
-          <Button variant="ghost" size="sm" onClick={close}>
+          <Button variant="ghost" size="sm" onClick={discard.requestClose}>
             {t("common.cancel")}
           </Button>
           <Button

@@ -38,6 +38,7 @@ import {
 import { DialogActions } from "@/components/ui/dialog-actions";
 import { Segmented } from "@/components/ui/segmented";
 import { useAsyncSubmit } from "@/lib/useAsyncSubmit";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { useMultiSelect } from "@/lib/useMultiSelect";
 import { isFromOrigin } from "@/lib/connection/origin";
 import { useConnections } from "@/stores/session/connections";
@@ -81,6 +82,21 @@ export function DatabaseVisibilityDialog({
     toggleAll,
   } = useMultiSelect(databases, selected);
   const { submitting, error, run } = useAsyncSubmit();
+
+  // What the dialog opened showing, captured once: it mounts per open, and the
+  // live `selected` may change under it (a sync, another window) without that
+  // being the user's edit. Compared over the names the checklist shows now, so
+  // a database appearing or vanishing mid-dialog is not an edit either.
+  const [opening] = useState(() => ({
+    scope,
+    checked: new Set(selected ?? databases),
+  }));
+  const dirty =
+    scope !== opening.scope ||
+    databases.some((n) => sel.has(n) !== opening.checked.has(n));
+  const discard = useDiscardGuard(dirty, (open) => {
+    if (!open) onClose();
+  });
 
   /** Write the launch state so the override survives a restart / switch. */
   const persist = () =>
@@ -134,7 +150,7 @@ export function DatabaseVisibilityDialog({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel">
         <DialogHeader>
           <DialogTitle>{t("schema.selectDatabases.title")}</DialogTitle>
@@ -225,7 +241,7 @@ export function DatabaseVisibilityDialog({
         {error && <div className="text-xs text-destructive">{error}</div>}
         </DialogBody>
         <DialogActions
-          onCancel={onClose}
+          onCancel={discard.requestClose}
           cancelLabel={t("common.cancel")}
           confirmLabel={t("common.save")}
           onConfirm={submit}

@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { useSavedQueries, type SavedQuery } from "@/stores/query/savedQueries";
+import { useDiscardGuard } from "@/lib/discardGuard";
 
 interface Props {
   open: boolean;
@@ -58,6 +59,15 @@ export function SaveQueryDialog({
     }
   }, [open, existing]);
 
+  // Baseline is what the effect above seeds on open: the entry being edited,
+  // or three empty fields for a new one.
+  const dirty = existing
+    ? name !== existing.name ||
+      description !== existing.description ||
+      tags !== existing.tags.join(", ")
+    : name !== "" || description !== "" || tags !== "";
+  const discard = useDiscardGuard(dirty, onOpenChange);
+
   function handleSave() {
     const tagList = tags
       .split(",")
@@ -80,7 +90,7 @@ export function SaveQueryDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel">
         <DialogHeader>
           <DialogTitle>
@@ -113,7 +123,7 @@ export function SaveQueryDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={discard.requestClose}>
             {t("common.cancel")}
           </Button>
           <Button onClick={handleSave} disabled={!name.trim()}>

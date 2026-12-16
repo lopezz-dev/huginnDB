@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Forms ask before throwing away what you typed.** Clicking outside a
+  dialog, pressing Escape, the X or Cancel used to close it at once, and a new
+  connection half filled in was simply gone. Now a dialog with unsaved changes
+  asks **Discard changes?** first and stays open on **Keep editing**; one with
+  nothing changed closes as before. The same question comes up in the
+  connection manager when you pick another connection or **New connection**
+  while the one on screen has edits, and in Settings when a section holds an
+  unsaved draft. It is asked even with *Confirm destructive actions* turned
+  off, since what you typed exists nowhere else. Every dialog is now declared
+  as either protected or having nothing to lose, and a test refuses a new one
+  that is neither. See ADR #153.
+
 - **Open and run `mongosh` scripts on a MongoDB database.** Right-click a
   database for **Open mongosh script file** (`.js` / `.mongodb`) or **New
   mongosh script**. The script opens in a tab of its own, and **Run script**

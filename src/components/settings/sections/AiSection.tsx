@@ -51,6 +51,7 @@ import {
   selectAiPrefs,
 } from "@/stores/preferences/preferences";
 import { useSettingsDialog } from "@/components/settings/useSettingsDialog";
+import { useReportDirty, useScopeGuard } from "@/lib/discardGuard";
 import type { AiProbeReport, ConnectionProfile } from "@/types";
 import { ConnectionTreeCard } from "./ConnectionTreeCard";
 import { PrefGroup } from "./PrefGroup";
@@ -77,6 +78,12 @@ export function AiSection() {
   // repeated on every row.
   const [notesFor, setNotesFor] = useState("");
   const [notesDraft, setNotesDraft] = useState("");
+  // A typed key waits for its Save button — it is a secret, written to the
+  // keychain only on purpose — so it is the one draft here the dialog's
+  // discard guard has to know about (ADR #153). The notes below save on blur
+  // like a setting and are not reported.
+  useReportDirty(keyDraft.length > 0);
+  const guard = useScopeGuard();
 
   useEffect(() => {
     void api
@@ -613,7 +620,7 @@ export function AiSection() {
           variant="link"
           size="sm"
           className="h-auto p-0 text-xs"
-          onClick={() => setSection("mcp")}
+          onClick={() => guard(() => setSection("mcp"))}
         >
           {t("settings.ai.mcpAlternativeLink")}
         </Button>

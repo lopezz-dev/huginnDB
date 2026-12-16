@@ -10,6 +10,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Añadido
 
+- **Los formularios preguntan antes de tirar lo que has escrito.** Antes, un
+  clic fuera del diálogo, Escape, la X o Cancelar lo cerraban sin más, y una
+  conexión nueva a medio rellenar se perdía. Ahora, si el diálogo tiene
+  cambios sin guardar, pregunta antes **¿Descartar los cambios?** y sigue
+  abierto con **Seguir editando**; si no has cambiado nada, se cierra como
+  siempre. La misma pregunta aparece en el gestor de conexiones al elegir otra
+  conexión o **Nueva conexión** con cambios en la que tienes delante, y en
+  Ajustes cuando una sección tiene un borrador sin guardar. Se pregunta
+  aunque tengas desactivado *Confirmar acciones destructivas*, porque lo que
+  has escrito no existe en ningún otro sitio. Ahora cada diálogo se declara
+  protegido o sin nada que perder, y un test rechaza uno nuevo que no sea
+  ninguna de las dos cosas. Ver ADR #153.
+
 - **Abrir y ejecutar scripts de `mongosh` sobre una base de datos MongoDB.** Al
   hacer clic derecho sobre una base de datos aparecen **Abrir archivo de script
   de mongosh** (`.js` / `.mongodb`) y **Nuevo script de mongosh**. El script se

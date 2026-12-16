@@ -38,6 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { api } from "@/lib/tauri";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { filterFieldsFor, type FilterField } from "@/lib/grid/fieldPaths";
 import { FilterConditionRow } from "./FilterConditionRow";
 import {
@@ -117,6 +118,10 @@ export function BulkUpdateDialog({
   const [matchRows, setMatchRows] = useState<FilterConditionDraft[]>(() =>
     initialFilters.map((f) => draftFromFilter(f, nextKey++)),
   );
+  // The match rows as the dialog opened (seeded from the grid's chips), so an
+  // untouched match half does not count as an edit. Frozen at mount: the
+  // dialog is mounted per open, so this is the opening baseline.
+  const [initialMatch] = useState(() => JSON.stringify(matchRows));
   const [setRows, setSetRows] = useState<SetFieldDraft[]>([]);
   const [confirmUnfiltered, setConfirmUnfiltered] = useState(false);
 
@@ -125,6 +130,15 @@ export function BulkUpdateDialog({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+
+  // Unsaved edits: any `$set` field (the dialog opens with none) or a match
+  // half that no longer equals the chips it was seeded from.
+  const dirty =
+    setRows.length > 0 || JSON.stringify(matchRows) !== initialMatch;
+  // Applying closes through `onClose` directly — a save is not a discard.
+  const discard = useDiscardGuard(dirty, (open) => {
+    if (!open) onClose();
+  });
 
   const columnNames = columns
     .map((c) => c.name)
@@ -248,7 +262,7 @@ export function BulkUpdateDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={discard.onOpenChange}>
       {/* `3xl`, like the advanced filter: the match rows are the same three
           controls, and a MongoDB field there is now a dotted path. */}
       <DialogContent tier="panel" className="max-w-3xl">
@@ -419,7 +433,7 @@ export function BulkUpdateDialog({
         </DialogBody>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={discard.requestClose}>
             {t("common.cancel")}
           </Button>
           <Button

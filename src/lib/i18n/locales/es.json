@@ -27,7 +27,13 @@
     "confirmTitle": "Confirmar",
     "confirm": "Confirmar",
     "previous": "Anterior",
-    "next": "Siguiente"
+    "next": "Siguiente",
+    "discardChanges": {
+      "title": "¿Descartar los cambios?",
+      "message": "Este formulario tiene cambios sin guardar. Si lo cierras ahora, se perderán.",
+      "keepEditing": "Seguir editando",
+      "discard": "Descartar"
+    }
   },
   "sandbox": {
     "badge": "CANARY",

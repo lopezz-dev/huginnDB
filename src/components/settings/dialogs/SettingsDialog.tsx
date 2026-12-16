@@ -27,6 +27,16 @@
  * and no Save button. Changes apply live; the preferences store debounces
  * the disk write 400 ms downstream.
  *
+ * The exceptions are the few sections that hold a draft behind an explicit
+ * Save (a JSON Schema body, an origin registration form, an unsaved API key).
+ * They report it with `useReportDirty`, and every way of leaving them without
+ * saving asks first (ADR #153): closing the dialog, picking another section in
+ * the rail or the search results, opening a guide, and — through
+ * `useScopeGuard` — a section's own links that suspend Settings or move to
+ * another section. Typing in the search box is not one of them: the active
+ * section stays mounted (hidden) under the results, so a search never costs
+ * the draft.
+ *
  * The legacy single-prop signature `(open, onOpenChange)` is preserved for
  * App.tsx, which still owns its own local boolean while the rest of the
  * codebase migrates to `useSettingsDialog.openAt(...)`.
@@ -109,6 +119,7 @@ import { NavRailItem } from "@/components/ui/nav-rail";
 import { SearchField } from "@/components/ui/search-field";
 import { MICRO_HEADING } from "@/components/ui/styles";
 import { useShortcutLabel } from "@/lib/keybindings";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import {
   SETTINGS_INDEX,
   type SettingEntry,
@@ -246,6 +257,10 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
     setStoreOpen(next);
     onOpenChange?.(next);
   };
+  // The dialog itself holds no draft (`false`); sections under `discard.Scope`
+  // report theirs. Its members are identity-stable, so the context value below
+  // never changes and never re-renders a section.
+  const discard = useDiscardGuard(false, handleOpenChange);
 
   const modifiedBySection = useMemo(() => {
     const out: Partial<Record<SettingsSection, PrefId[]>> = {};
@@ -274,13 +289,26 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
     return { sections, settings };
   }, [query, searching, t]);
 
+  // Moving to another section unmounts the one on screen, so it asks first
+  // when that section holds a draft. Staying on the same one (a result in the
+  // section already open) unmounts nothing and asks nothing.
   const pickSection = (id: SettingsSection) => {
-    setQuery("");
-    setSection(id);
+    if (id === section) {
+      setQuery("");
+      return;
+    }
+    discard.guard(() => {
+      setQuery("");
+      setSection(id);
+    });
   };
   const pickSetting = (entry: SettingEntry) => {
-    setQuery("");
-    openAtPref(entry.section, entry.prefId);
+    const go = () => {
+      setQuery("");
+      openAtPref(entry.section, entry.prefId);
+    };
+    if (entry.section === section) go();
+    else discard.guard(go);
   };
 
   const sectionModified = modifiedBySection[section] ?? [];
@@ -353,13 +381,14 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
   const HeaderIcon = searching ? Search : ICON_OF[section];
 
   return (
-    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+    <Dialog open={isOpen} onOpenChange={discard.onOpenChange}>
       <DialogContent
         tier="workbench"
         className="flex h-[85vh] max-w-6xl flex-col"
         // Escape clears a search before it closes the dialog: the user typing
         // in the rail's box expects Escape to undo the typing, not to lose
-        // the whole dialog.
+        // the whole dialog. Only an Escape that gets past this reaches
+        // `discard.onOpenChange`, which asks when a section holds a draft.
         onEscapeKeyDown={(e) => {
           if (query) {
             e.preventDefault();
@@ -383,135 +412,145 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        <DialogBody className="grid grid-cols-[224px_1fr]">
-          <aside className="flex min-h-0 flex-col border-r border-border bg-card/40">
-            <div className="shrink-0 p-2 pb-1">
-              <SearchField
-                ref={searchRef}
-                value={query}
-                onValueChange={setQuery}
-                onClear={() => setQuery("")}
-                clearLabel={t("settings.search.clear")}
-                size="sm"
-                placeholder={t("settings.search.placeholder", {
-                  count: SETTINGS_INDEX.length,
-                })}
-                aria-label={t("settings.search.label")}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter") return;
-                  const first = hits.settings[0];
-                  if (first) pickSetting(first);
-                  else if (hits.sections[0]) pickSection(hits.sections[0].id);
-                }}
-              />
-            </div>
-            <nav
-              aria-label={t("settings.title")}
-              className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2"
-            >
-              {NAV.map((g) => (
-                <div key={g.group} className="space-y-0.5">
-                  <div className={cn(MICRO_HEADING, "px-2.5 pb-1")}>
-                    {t(`settings.groups.${g.group}`)}
+        <discard.Scope>
+          <DialogBody className="grid grid-cols-[224px_1fr]">
+            <aside className="flex min-h-0 flex-col border-r border-border bg-card/40">
+              <div className="shrink-0 p-2 pb-1">
+                <SearchField
+                  ref={searchRef}
+                  value={query}
+                  onValueChange={setQuery}
+                  onClear={() => setQuery("")}
+                  clearLabel={t("settings.search.clear")}
+                  size="sm"
+                  placeholder={t("settings.search.placeholder", {
+                    count: SETTINGS_INDEX.length,
+                  })}
+                  aria-label={t("settings.search.label")}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    const first = hits.settings[0];
+                    if (first) pickSetting(first);
+                    else if (hits.sections[0]) pickSection(hits.sections[0].id);
+                  }}
+                />
+              </div>
+              <nav
+                aria-label={t("settings.title")}
+                className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2"
+              >
+                {NAV.map((g) => (
+                  <div key={g.group} className="space-y-0.5">
+                    <div className={cn(MICRO_HEADING, "px-2.5 pb-1")}>
+                      {t(`settings.groups.${g.group}`)}
+                    </div>
+                    {g.items.map(railItem)}
                   </div>
-                  {g.items.map(railItem)}
-                </div>
-              ))}
-            </nav>
-            <div className="shrink-0 border-t border-border p-2">{railItem(ABOUT)}</div>
-          </aside>
+                ))}
+              </nav>
+              <div className="shrink-0 border-t border-border p-2">{railItem(ABOUT)}</div>
+            </aside>
 
-          <main className="flex min-h-0 flex-col">
-            <div className="flex shrink-0 items-start gap-3 px-6 pb-4 pt-5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand">
-                <HeaderIcon className="h-[18px] w-[18px]" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-lg font-semibold leading-tight tracking-tight">
-                  {searching
-                    ? t("settings.search.title", { query: query.trim() })
-                    : t(`settings.sections.${section}.label`)}
-                </h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {searching
-                    ? t("settings.search.count", {
-                        count: hits.settings.length + hits.sections.length,
-                      })
-                    : t(`settings.sections.${section}.desc`)}
-                </p>
-              </div>
-              {!searching && (sectionModified.length > 0 || guide) && (
-                <div className="flex shrink-0 items-center gap-2 pt-0.5">
-                  {sectionModified.length > 0 && (
-                    <>
-                      <Badge tone="brand">
-                        {t("settings.changedCount", {
-                          count: sectionModified.length,
-                        })}
-                      </Badge>
+            <main className="flex min-h-0 flex-col">
+              <div className="flex shrink-0 items-start gap-3 px-6 pb-4 pt-5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand">
+                  <HeaderIcon className="h-[18px] w-[18px]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-lg font-semibold leading-tight tracking-tight">
+                    {searching
+                      ? t("settings.search.title", { query: query.trim() })
+                      : t(`settings.sections.${section}.label`)}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {searching
+                      ? t("settings.search.count", {
+                          count: hits.settings.length + hits.sections.length,
+                        })
+                      : t(`settings.sections.${section}.desc`)}
+                  </p>
+                </div>
+                {!searching && (sectionModified.length > 0 || guide) && (
+                  <div className="flex shrink-0 items-center gap-2 pt-0.5">
+                    {sectionModified.length > 0 && (
+                      <>
+                        <Badge tone="brand">
+                          {t("settings.changedCount", {
+                            count: sectionModified.length,
+                          })}
+                        </Badge>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          icon={RotateCcw}
+                          onClick={() => setConfirmReset(true)}
+                        >
+                          {t("settings.resetSection")}
+                        </Button>
+                      </>
+                    )}
+                    {guide && (
                       <Button
                         size="xs"
-                        variant="ghost"
-                        icon={RotateCcw}
-                        onClick={() => setConfirmReset(true)}
+                        variant="outline"
+                        icon={BookOpen}
+                        // Opening a guide closes Settings: same question as
+                        // any other close.
+                        onClick={() => discard.guard(() => void openGuide())}
                       >
-                        {t("settings.resetSection")}
+                        {t("docs.readGuide")}
                       </Button>
-                    </>
-                  )}
-                  {guide && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      icon={BookOpen}
-                      onClick={openGuide}
-                    >
-                      {t("docs.readGuide")}
-                    </Button>
-                  )}
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {searching && (
+                <div
+                  key="search"
+                  className="min-h-0 flex-1 overflow-y-auto px-6 pb-6"
+                >
+                  <SettingsSearchResults
+                    sections={hits.sections}
+                    settings={hits.settings}
+                    order={SECTION_ORDER}
+                    onPickSection={pickSection}
+                    onPickSetting={pickSetting}
+                  />
                 </div>
               )}
-            </div>
-
-            <div
-              // Keyed on what it shows so switching section — or into and out
-              // of search — starts at the top instead of inheriting the last
-              // view's scroll offset, which dropped results mid-list.
-              key={searching ? "search" : section}
-              className="min-h-0 flex-1 overflow-y-auto px-6 pb-6"
-            >
-              {searching ? (
-                <SettingsSearchResults
-                  sections={hits.sections}
-                  settings={hits.settings}
-                  order={SECTION_ORDER}
-                  onPickSection={pickSection}
-                  onPickSetting={pickSetting}
-                />
-              ) : (
-                <>
-                  {section === "general" && <GeneralSection />}
-                  {section === "editor" && <EditorSection />}
-                  {section === "grid" && <GridSection />}
-                  {section === "notifications" && <NotificationsSection />}
-                  {section === "connections" && <ConnectionsSection />}
-                  {section === "vpn" && <VpnSection />}
-                  {section === "appearance" && <AppearanceSection />}
-                  {section === "shortcuts" && <ShortcutsSection />}
-                  {section === "jsonSchemas" && <JsonSchemasSection />}
-                  {section === "origins" && <OriginsSection />}
-                  {section === "mcp" && <McpSection />}
-                  {section === "pulse" && <PulseSection />}
-                  {section === "ai" && <AiSection />}
-                  {section === "terminal" && <TerminalSection />}
-                  {section === "security" && <SecuritySection />}
-                  {section === "policy" && <PolicySection />}
-                  {section === "about" && <AboutSection />}
-                </>
-              )}
-            </div>
-          </main>
-        </DialogBody>
+              <div
+                // Keyed on the section so switching starts at the top instead of
+                // inheriting the last view's scroll offset. Hidden rather than
+                // unmounted while searching: a section's unsaved draft (a JSON
+                // Schema body, an origin form) must survive a search.
+                key={section}
+                className={cn(
+                  "min-h-0 flex-1 overflow-y-auto px-6 pb-6",
+                  searching && "hidden",
+                )}
+              >
+                {section === "general" && <GeneralSection />}
+                {section === "editor" && <EditorSection />}
+                {section === "grid" && <GridSection />}
+                {section === "notifications" && <NotificationsSection />}
+                {section === "connections" && <ConnectionsSection />}
+                {section === "vpn" && <VpnSection />}
+                {section === "appearance" && <AppearanceSection />}
+                {section === "shortcuts" && <ShortcutsSection />}
+                {section === "jsonSchemas" && <JsonSchemasSection />}
+                {section === "origins" && <OriginsSection />}
+                {section === "mcp" && <McpSection />}
+                {section === "pulse" && <PulseSection />}
+                {section === "ai" && <AiSection />}
+                {section === "terminal" && <TerminalSection />}
+                {section === "security" && <SecuritySection />}
+                {section === "policy" && <PolicySection />}
+                {section === "about" && <AboutSection />}
+              </div>
+            </main>
+          </DialogBody>
+        </discard.Scope>
 
         <ConfirmDialog
           open={confirmReset}

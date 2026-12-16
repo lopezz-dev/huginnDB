@@ -72,6 +72,7 @@ import {
   useConnectionForm,
   type SshAuthMethod,
 } from "@/lib/connection/useConnectionForm";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { api } from "@/lib/tauri";
 import { DeleteConnectionsDialog } from "@/components/connection/dialogs/DeleteConnectionsDialog";
 import { MongoUriFoldDialog } from "@/components/connection/dialogs/MongoUriFoldDialog";
@@ -211,6 +212,7 @@ export function ConnectionDialog({
     setTrustedFingerprint,
     buildSshTunnel,
     loadFields,
+    dirty,
   } = useConnectionForm(open);
 
   /** Which profile is open in the editor; `null` means a new draft. */
@@ -648,9 +650,19 @@ export function ConnectionDialog({
 
   const busy = saving || connecting;
 
+  // Every way of leaving the form without saving — the scrim, Escape, the X,
+  // and picking another profile or "New connection" in the rail — asks first
+  // when the editor holds unsaved edits (ADR #153). Saving and connecting
+  // close through `onOpenChange` directly: they are not a discard.
+  const discard = useDiscardGuard(dirty, onOpenChange);
+  function onRailEdit(id: string | null) {
+    if (id === editingId && id !== null) return;
+    discard.guard(() => setEditingId(id));
+  }
+
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog open={open} onOpenChange={discard.onOpenChange}>
         <DialogContent tier="workbench" className="flex h-[85vh] max-w-6xl flex-col">
           <DialogHeader>
             <div className="flex items-center justify-between gap-2">
@@ -709,7 +721,7 @@ export function ConnectionDialog({
               profiles={profiles}
               active={active}
               editingId={editingId}
-              onEdit={setEditingId}
+              onEdit={onRailEdit}
               onDeleteRequest={setDeleteTargets}
             />
 
@@ -780,7 +792,14 @@ export function ConnectionDialog({
                           variant="link"
                           size="xs"
                           className="ml-1 h-auto p-0 text-2xs"
-                          onClick={() => openOriginEditor(stored.origin_id!)}
+                          // Opening the origin editor puts this manager aside
+                          // (ADR #101), which unmounts the form: same question
+                          // as closing it.
+                          onClick={() =>
+                            discard.guard(() =>
+                              openOriginEditor(stored.origin_id!),
+                            )
+                          }
                         >
                           {t("connectionDialog.editAtOrigin")}
                         </Button>

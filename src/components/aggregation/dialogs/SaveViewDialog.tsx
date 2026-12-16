@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useDiscardGuard } from "@/lib/discardGuard";
 
 interface Props {
   open: boolean;
@@ -52,9 +53,12 @@ export function SaveViewDialog({
 
   const trimmed = name.trim();
   const isUpdate = !!boundView && trimmed === boundView;
+  // The name opens prefilled with the bound view (or empty); anything else is
+  // the user's typing. Submitting closes through the caller, not the guard.
+  const discard = useDiscardGuard(name !== (boundView ?? ""), onOpenChange);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel">
         <DialogHeader>
           <DialogTitle>
@@ -85,7 +89,7 @@ export function SaveViewDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={discard.requestClose}>
             {t("common.cancel")}
           </Button>
           <Button onClick={() => onSubmit(trimmed)} disabled={!trimmed || saving}>
