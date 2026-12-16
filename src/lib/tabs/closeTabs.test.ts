@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { requestCloseTabs } from "@/lib/tabs/closeTabs";
+import { namesForQuestion, requestCloseTabs } from "@/lib/tabs/closeTabs";
 import { hashText, isQueryTabDirty } from "@/lib/tabs/queryBaseline";
 import { tabsClosedBy, useTabs } from "@/stores/session/tabs";
 import { useTabDirty } from "@/stores/session/tabDirty";
@@ -133,5 +133,17 @@ describe("requestCloseTabs", () => {
     useTabDirty.getState().report("a", "test", true);
     await expect(requestCloseTabs("others", "a")).resolves.toBe(true);
     expect(useTabs.getState().tabs.map((t) => t.id)).toEqual(["a"]);
+  });
+});
+
+describe("namesForQuestion", () => {
+  it("folds tabs that share a name into one entry with a count", () => {
+    expect(
+      namesForQuestion([
+        tab("a", { kind: "query", title: "query.sql" }),
+        tab("b", { kind: "query", title: "query.sql" }),
+        tab("c", { title: "orders" }),
+      ]),
+    ).toBe("query.sql (×2), orders");
   });
 });
