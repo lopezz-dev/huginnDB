@@ -48,6 +48,7 @@ import { useCommandPalette } from "@/stores/dialogs/commandPalette";
 import { useTabSwitcher } from "@/components/shell/TabSwitcher";
 import type { QueryResult, StructureMode, ViewDefinition } from "@/types";
 import { useReloadable } from "@/lib/useReloadable";
+import { useReportTabDirty } from "@/lib/tabs/useReportTabDirty";
 import { DdlPreviewPane } from "@/components/schema/DdlPreviewPane";
 import { joinStatements } from "@/lib/sql/formatStatements";
 import { editorOptionsFromPrefs } from "@/lib/monaco/editorOptions";
@@ -221,6 +222,17 @@ export function ViewEditorTab({
   }, [runDdlPreview, runDataPreview, freeSqlLock]);
 
   useDebouncedPreview(desired, runBothPreviews);
+
+  // Unsaved-draft flag for the close guard (ADR #153): the definition differs
+  // from the one last loaded — `original` is replaced by the mount fetch, a
+  // refresh and the reload after Apply, so each resets the comparison — or,
+  // for a new view, from the empty body and name it opened with.
+  const dirty =
+    mode === "new"
+      ? desired.name !== (view ?? "").trim() || query !== ""
+      : original !== null &&
+        (desired.name !== original.name.trim() || query !== original.query);
+  useReportTabDirty(tabId, "view", dirty);
 
   // Ref for the same reason as QueryEditorTab's `runQueryRef`: Monaco's
   // `addCommand` (Ctrl+Enter) and the shared SQL provider registry both keep

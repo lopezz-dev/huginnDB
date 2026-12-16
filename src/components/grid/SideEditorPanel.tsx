@@ -50,6 +50,7 @@ import { CellEditorBody } from "@/components/grid/dialogs/CellEditor";
 import { useCellEditor, type CellEditorTarget } from "@/stores/grid/cellEditor";
 import { useSessionPanelLayout } from "@/stores/session/panelLayout";
 import { useTabs, useTabsIgnoringQuery } from "@/stores/session/tabs";
+import { useTabDirty } from "@/stores/session/tabDirty";
 import {
   detectLanguage,
   type ContentLanguage,
@@ -334,6 +335,52 @@ export function SideEditorPanel() {
   useEffect(() => {
     if (!target) setFullscreen(false);
   }, [target, setFullscreen]);
+
+  // Tell the close guard which tabs own an unsaved buffer here (ADR #153):
+  // closing a tab sweeps its parked session (above), so an edit not yet saved
+  // would be lost without a word. The store directly rather than
+  // `useReportTabDirty`, because this one panel speaks for every tab that has
+  // parked a session in it, not for one tab of its own. No dependency array on
+  // purpose: the buffers live in refs, and every change to them (typing, a
+  // park/restore, Ctrl+S, Save/Discard, a sweep) comes with a render, so
+  // reconciling after each commit keeps the flags in step without mirroring
+  // the map into state.
+  const reportedDirtyRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const isEditable = (tgt: CellEditorTarget) => !tgt.readonly && !!tgt.onSave;
+    const next = new Set<string>();
+    const live = loadedTargetRef.current;
+    for (const [key, parked] of parkedRef.current) {
+      // The on-screen owner's parked entry is a stale snapshot; the live
+      // buffer below speaks for it.
+      if (key === NO_OWNER || (live && key === (live.ownerId ?? NO_OWNER))) {
+        continue;
+      }
+      if (isEditable(parked.target) && parked.value !== parked.original) {
+        next.add(key);
+      }
+    }
+    if (
+      live?.ownerId &&
+      isEditable(live) &&
+      valueRef.current !== baselineRef.current
+    ) {
+      next.add(live.ownerId);
+    }
+    const report = useTabDirty.getState().report;
+    for (const id of reportedDirtyRef.current) {
+      if (!next.has(id)) report(id, "sideEditor", false);
+    }
+    for (const id of next) report(id, "sideEditor", true);
+    reportedDirtyRef.current = next;
+  });
+  useEffect(
+    () => () => {
+      const report = useTabDirty.getState().report;
+      for (const id of reportedDirtyRef.current) report(id, "sideEditor", false);
+    },
+    [],
+  );
 
   if (!target) {
     return (

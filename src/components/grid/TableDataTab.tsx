@@ -117,6 +117,7 @@ import {
   registerTableRefresh,
   unregisterTableRefresh,
 } from "@/lib/grid/tableRefresh";
+import { useReportTabDirty } from "@/lib/tabs/useReportTabDirty";
 
 interface Props {
   /** The owning tab's id — used to scope the grid-selection report. */
@@ -473,6 +474,15 @@ export function TableDataTab({ tabId, connectionId, schema, table }: Props) {
     tabId,
     onError: setError,
   });
+  // A half-filled insert (or duplicate) row lives only here: closing the tab
+  // asks before dropping it (ADR #153). Its own source, beside the side
+  // editor's, so neither clears the other's flag.
+  useReportTabDirty(
+    tabId,
+    "draftRow",
+    !!gridProps.draftRow &&
+      Object.values(gridProps.draftRow.cells).some((c) => c.touched),
+  );
 
   /**
    * MongoDB's nested field paths for the two filter dialogs, read off the page

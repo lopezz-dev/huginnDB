@@ -895,6 +895,13 @@ export interface AppTab {
   pinned?: boolean;
   /** Initial / current SQL for query tabs. */
   query?: string;
+  /**
+   * For query and script tabs: hash of the text the tab was opened with or
+   * last saved as (`lib/tabs/queryBaseline.ts`). Closing asks when the text
+   * differs from it (ADR #153). Persisted; absent on tabs saved by older
+   * versions, which the rule treats as "anything but the seed is unsaved".
+   */
+  savedHash?: string;
   /** For structure tabs: whether we're creating a new table or editing one. */
   structureMode?: StructureMode;
   /**
@@ -2616,6 +2623,9 @@ export interface PersistedTab {
   rawFilter: string | null;
   collation: string | null;
   hint: string | null;
+  /** A query/script tab's `savedHash` (ADR #153). Declared on the Rust side
+   *  too (gotcha #14). `null` elsewhere. */
+  savedHash: string | null;
 }
 
 /**

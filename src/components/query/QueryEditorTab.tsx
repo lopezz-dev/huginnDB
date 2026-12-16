@@ -739,6 +739,7 @@ export function QueryEditorTab({ tabId, connectionId }: Props) {
         onOpenChange={setSaveDialogOpen}
         sql={sql}
         connectionId={parentId}
+        onSaved={(saved) => useTabs.getState().markSaved(tabId, saved)}
       />
     </PanelGroup>
   );

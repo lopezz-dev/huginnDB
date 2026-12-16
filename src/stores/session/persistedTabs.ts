@@ -172,6 +172,7 @@ function snapshotFor(connectionId: string): ConnectionTabState {
       rawFilter: t.viewState?.rawFilter ?? null,
       collation: t.viewState?.collation ?? null,
       hint: t.viewState?.hint ?? null,
+      savedHash: t.savedHash ?? null,
     }));
   const activeId = tabs.find((t) => t.id === tabsState.activeId)?.id ?? null;
   const expandedSchemaNodes = schemaSlice
@@ -324,6 +325,7 @@ export async function hydrateTabState(connectionId: string): Promise<void> {
         schema: p.schema ?? undefined,
         table: p.table ?? undefined,
         query: p.query ?? undefined,
+        savedHash: p.savedHash ?? undefined,
         color: p.color ?? undefined,
         pinned: p.pinned ?? undefined,
         // Re-nest the flat persisted fields into `viewState` (#112). Left

@@ -45,6 +45,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { AppTab, TabKind } from "@/types";
 import { Kbd } from "@/components/ui/kbd";
+import { requestCloseTabs } from "@/lib/tabs/closeTabs";
 
 interface TabSwitcherState {
   open: boolean;
@@ -172,8 +173,9 @@ export function TabSwitcher() {
     setOpen(false);
   }
 
-  function closeTab(id: string) {
-    useTabs.getState().close(id);
+  async function closeTab(id: string) {
+    // Asks first when the tab holds unsaved work (ADR #153).
+    if (!(await requestCloseTabs("one", id))) return;
     // Closing the last open tab leaves nothing to switch to.
     if (useTabs.getState().tabs.length === 0) setOpen(false);
   }
@@ -204,7 +206,7 @@ export function TabSwitcher() {
         } else if (e.key === "Delete") {
           e.preventDefault();
           const e0 = filtered[highlight];
-          if (e0) closeTab(e0.tab.id);
+          if (e0) void closeTab(e0.tab.id);
         }
       }}
     >
@@ -307,7 +309,7 @@ export function TabSwitcher() {
                     icon={X}
                     label={t("tabSwitcher.close")}
                     revealOnHover="row"
-                    onClick={() => closeTab(e.tab.id)}
+                    onClick={() => void closeTab(e.tab.id)}
                     className="shrink-0"
                   />
                 </div>

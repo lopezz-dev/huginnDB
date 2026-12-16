@@ -10,6 +10,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Añadido
 
+- **Cerrar una pestaña con trabajo sin guardar pregunta antes.** Antes, cerrar
+  una pestaña (con su X, su menú —cerrar, otras, a la derecha, todas—, el
+  selector de pestañas, la paleta de comandos o un atajo) la descartaba sin
+  avisar. Ahora preguntan **¿Descartar los cambios?**: una consulta o un script
+  de `mongosh` cuyo texto difiere de la consulta guardada o del fichero de
+  donde salió (o una pestaña nueva con algo escrito), un cambio de estructura o
+  de vista sin aplicar y una pipeline sin guardar. Sale una sola pregunta por
+  gesto, que nombra todas las pestañas afectadas. Reabrir una consulta guardada
+  y cerrarla sin tocarla no pregunta nada, y la regla se mantiene tras
+  reiniciar. Desconectar sigue cerrando las pestañas de la conexión sin
+  preguntar, porque vuelven al reconectar. Ver ADR #153.
+
 - **Los formularios preguntan antes de tirar lo que has escrito.** Antes, un
   clic fuera del diálogo, Escape, la X o Cancelar lo cerraban sin más, y una
   conexión nueva a medio rellenar se perdía. Ahora, si el diálogo tiene

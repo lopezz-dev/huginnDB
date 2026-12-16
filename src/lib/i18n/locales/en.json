@@ -1300,6 +1300,8 @@
     "replaced": "Index {{name}} rebuilt"
   },
   "tabs": {
+    "discardUnsaved_one": "“{{names}}” has unsaved changes. If you close it now, they will be lost.",
+    "discardUnsaved_other": "{{count}} tabs have unsaved changes ({{names}}). If you close them now, the changes will be lost.",
     "queryFileName": "query.sql",
     "mongoQueryFileName": "query",
     "tableFallback": "Table",

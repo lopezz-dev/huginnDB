@@ -1300,6 +1300,8 @@
     "replaced": "Índice {{name}} reconstruido"
   },
   "tabs": {
+    "discardUnsaved_one": "«{{names}}» tiene cambios sin guardar. Si la cierras ahora, se perderán.",
+    "discardUnsaved_other": "{{count}} pestañas tienen cambios sin guardar ({{names}}). Si las cierras ahora, se perderán los cambios.",
     "queryFileName": "consulta.sql",
     "mongoQueryFileName": "consulta",
     "tableFallback": "Tabla",
