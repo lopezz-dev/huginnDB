@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { notify } from "@/lib/notify";
 
 import { NamePromptDialog } from "@/components/schema/dialogs/NamePromptDialog";
+import { ReportDirty } from "@/lib/discardGuard";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -135,6 +136,9 @@ export function RenameObjectDialog({
           )}
         </div>
       )}
+      {/* The database picker is an edit too: changing only it must still ask
+          before the prompt closes (ADR #153). */}
+      <ReportDirty dirty={moving} />
     </NamePromptDialog>
   );
 }

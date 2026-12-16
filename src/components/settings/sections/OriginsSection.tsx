@@ -34,6 +34,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { api } from "@/lib/tauri";
 import { pickJsonFile, pickJsonSavePath } from "@/lib/dialogs";
 import { useOriginEditor } from "@/stores/dialogs/originEditor";
+import { confirmDiscard } from "@/lib/confirmDestructive";
+import { useReportDirty, useScopeGuard } from "@/lib/discardGuard";
 import { useOriginSync } from "@/stores/sync/originSync";
 import { useOrigins } from "@/stores/sync/origins";
 import { useConnections } from "@/stores/session/connections";
@@ -47,11 +49,29 @@ import { MICRO_HEADING } from "@/components/ui/styles";
 import { PrefGroup } from "./PrefGroup";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/common/PasswordInput";
-import type { Origin, OriginRole } from "@/types";
+import type { Origin, OriginRole, OriginScope } from "@/types";
 import { FULL_SCOPE, isFullScope, originScope } from "@/lib/origins/scope";
 import { localPasswordNames } from "@/lib/connection/origin";
 import { OriginScopeFields } from "@/components/origins/OriginScopeFields";
 import { formatDateTime } from "@/lib/utils";
+
+const EMPTY_DRAFT = { name: "", path: "", passphrase: "", scope: FULL_SCOPE };
+const EMPTY_DOC = { path: "", name: "", maintainer: "" };
+
+function sameScope(a: OriginScope, b: OriginScope): boolean {
+  return (
+    a.connections === b.connections &&
+    a.environments === b.environments &&
+    a.schemas === b.schemas
+  );
+}
+
+/** Run `action`, which throws away one of this section's forms, once the user
+ *  agrees — or straight away when that form is clean. */
+function unlessDirty(dirty: boolean, action: () => void) {
+  if (!dirty) action();
+  else void confirmDiscard().then((ok) => ok && action());
+}
 
 export function OriginsSection() {
   const { t } = useTranslation();
@@ -89,12 +109,7 @@ export function OriginsSection() {
   const loadOrigins = useOrigins((s) => s.load);
   const openEditor = useOriginEditor((s) => s.open);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({
-    name: "",
-    path: "",
-    passphrase: "",
-    scope: FULL_SCOPE,
-  });
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [busy, setBusy] = useState(false);
   // `updateOrigin` shipped in 1.18 with **zero** call sites: an origin could be
   // registered and removed but never renamed or repointed, so a moved share
@@ -113,12 +128,34 @@ export function OriginsSection() {
   // allowed to do to somebody else's file.
   const [confirmPublisher, setConfirmPublisher] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [newDoc, setNewDoc] = useState({ path: "", name: "", maintainer: "" });
+  const [newDoc, setNewDoc] = useState(EMPTY_DOC);
   const [pendingRemove, setPendingRemove] = useState<Origin | null>(null);
   const [removing, setRemoving] = useState(false);
   const [bulkAdopting, setBulkAdopting] = useState(false);
   const [bulkRetireOpen, setBulkRetireOpen] = useState(false);
   const [bulkRetiring, setBulkRetiring] = useState(false);
+  const guard = useScopeGuard();
+
+  // The three forms below are drafts behind an explicit Save. Each is dirty
+  // only while open and only once it differs from what it opened with, and
+  // the section reports any of them to the dialog's discard guard (ADR #153).
+  const addDirty =
+    adding &&
+    (draft.path !== "" ||
+      draft.name !== "" ||
+      draft.passphrase !== "" ||
+      !sameScope(draft.scope, FULL_SCOPE));
+  const editDirty =
+    editing !== null &&
+    (edit.name !== editing.name ||
+      edit.path !== editing.path ||
+      edit.passphrase !== "" ||
+      edit.role !== (editing.role ?? "consumer") ||
+      !sameScope(edit.scope, originScope(editing)));
+  const createDirty =
+    creating &&
+    (newDoc.path !== "" || newDoc.name !== "" || newDoc.maintainer !== "");
+  useReportDirty(addDirty || editDirty || createDirty);
 
   // How many connections/environments will be flagged as orphaned if this
   // origin goes — shown in the confirm dialog so "what it published stays"
@@ -193,6 +230,13 @@ export function OriginsSection() {
   }
 
   function beginEdit(o: Origin) {
+    // Opening another registration re-seeds the form: ask before losing the
+    // one on screen. Re-opening the same one keeps it as it is.
+    if (editing?.id === o.id) return;
+    unlessDirty(editDirty, () => seedEdit(o));
+  }
+
+  function seedEdit(o: Origin) {
     setEditing(o);
     setEdit({
       name: o.name,
@@ -233,9 +277,14 @@ export function OriginsSection() {
         name: newDoc.name.trim() || newDoc.path.trim(),
         maintainer: newDoc.maintainer.trim() || null,
       });
-      setNewDoc({ path: "", name: "", maintainer: "" });
+      setNewDoc(EMPTY_DOC);
       setCreating(false);
       await loadOrigins();
+      // The editor puts Settings aside, unmounting this section: the add and
+      // edit forms, if one is open with edits, would go with it. This form
+      // just saved, so it is not asked about — which is why the guard is not
+      // used here (it would still see this form's last report).
+      if ((addDirty || editDirty) && !(await confirmDiscard())) return;
       // Straight into the editor: an empty document nobody is invited to fill
       // in reads as a command that did nothing.
       openEditor(created.id);
@@ -252,7 +301,7 @@ export function OriginsSection() {
         passphrase: draft.passphrase || null,
         scope: draft.scope,
       });
-      setDraft({ name: "", path: "", passphrase: "", scope: FULL_SCOPE });
+      setDraft(EMPTY_DRAFT);
       setAdding(false);
       await loadOrigins();
       // Pull immediately: registering an origin and seeing nothing happen reads
@@ -395,7 +444,9 @@ export function OriginsSection() {
                   <IconButton
                     icon={SquarePen}
                     label={t("origins.editContent")}
-                    onClick={() => openEditor(o.id)}
+                    // Puts Settings aside (ADR #101): asks first if a form
+                    // here holds edits.
+                    onClick={() => guard(() => openEditor(o.id))}
                   />
                   <IconButton
                     icon={PencilLine}
@@ -521,7 +572,12 @@ export function OriginsSection() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setAdding(false)}
+              onClick={() =>
+                unlessDirty(addDirty, () => {
+                  setDraft(EMPTY_DRAFT);
+                  setAdding(false);
+                })
+              }
             >
               {t("common.cancel")}
             </Button>
@@ -609,7 +665,7 @@ export function OriginsSection() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setEditing(null)}
+              onClick={() => unlessDirty(editDirty, () => setEditing(null))}
             >
               {t("common.cancel")}
             </Button>
@@ -672,7 +728,12 @@ export function OriginsSection() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setCreating(false)}
+              onClick={() =>
+                unlessDirty(createDirty, () => {
+                  setNewDoc(EMPTY_DOC);
+                  setCreating(false);
+                })
+              }
             >
               {t("common.cancel")}
             </Button>

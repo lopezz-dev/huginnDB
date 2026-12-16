@@ -25,6 +25,11 @@
  * saving on every keystroke would flood the change broadcast and make every
  * window revalidate. Name and description debounce like a setting; the body is
  * committed deliberately.
+ *
+ * That makes the body — and an open binding row — the drafts this section
+ * reports to the dialog's discard guard (`useReportDirty`, ADR #153), and the
+ * reason picking another entry, creating one, or opening another binding asks
+ * first: each of them replaces the draft on screen.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -62,7 +67,8 @@ import { schemaModelPath, collectExternalRefs } from "@/lib/monaco/monacoJson";
 import { schemaUri } from "@/stores/jsonSchemas";
 import { SCHEMA_TEMPLATES } from "@/lib/jsonSchema/templates";
 import { tryFormat } from "@/lib/grid/detectContentType";
-import { confirmIrreversible } from "@/lib/confirmDestructive";
+import { confirmDiscard, confirmIrreversible } from "@/lib/confirmDestructive";
+import { useReportDirty } from "@/lib/discardGuard";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import type { JsonSchemaBinding, JsonSchemaMatch } from "@/types";
@@ -98,6 +104,10 @@ export function JsonSchemasSection() {
   const [fullscreen, setFullscreen] = useState(false);
   const [editingBinding, setEditingBinding] =
     useState<JsonSchemaBinding | null>(null);
+  // Reported by the open `BindingScopeFields` row, which owns its draft.
+  const [bindingDirty, setBindingDirty] = useState(false);
+
+  useReportDirty(bodyDirty || bindingDirty);
 
   const selected = useMemo(
     () => schemas.find((s) => s.id === selectedId) ?? null,
@@ -192,6 +202,23 @@ export function JsonSchemasSection() {
       return e instanceof Error ? e.message : String(e);
     }
   }, [body]);
+
+  /** Run `action`, which replaces the body on screen, once the user agrees to
+   *  lose an unsaved one. */
+  const unlessBodyDirty = (action: () => void) => {
+    if (!bodyDirty) action();
+    else void confirmDiscard().then((ok) => ok && action());
+  };
+  /** Open `binding` in the row editor, asking first if a different row holds
+   *  unsaved edits. Re-opening the same row keeps its draft (the editor
+   *  re-seeds on a new id only), so it does not ask. */
+  const editBinding = (binding: JsonSchemaBinding) => {
+    if (!bindingDirty || binding.id === editingBinding?.id) {
+      setEditingBinding(binding);
+      return;
+    }
+    void confirmDiscard().then((ok) => ok && setEditingBinding(binding));
+  };
 
   // `newName` rather than `name`: the outer `name` is the debounced edit buffer for
   // the *selected* entry, and shadowing it here would read as a bug.
@@ -304,9 +331,12 @@ export function JsonSchemasSection() {
               variant="outline"
               icon={Plus}
               onClick={() =>
-                void createFrom(
-                  t("jsonSchemas.library.defaultName"),
-                  SCHEMA_TEMPLATES[0].body,
+                unlessBodyDirty(
+                  () =>
+                    void createFrom(
+                      t("jsonSchemas.library.defaultName"),
+                      SCHEMA_TEMPLATES[0].body,
+                    ),
                 )
               }
             >
@@ -316,7 +346,7 @@ export function JsonSchemasSection() {
               size="xs"
               variant="outline"
               icon={FileJson}
-              onClick={() => void importFromFile()}
+              onClick={() => unlessBodyDirty(() => void importFromFile())}
             >
               {t("jsonSchemas.library.addFromFile")}
             </Button>
@@ -366,7 +396,10 @@ export function JsonSchemasSection() {
                     <button
                       key={s.id}
                       type="button"
-                      onClick={() => setSelectedId(s.id)}
+                      onClick={() =>
+                        s.id !== selectedId &&
+                        unlessBodyDirty(() => setSelectedId(s.id))
+                      }
                       aria-current={s.id === selectedId ? "true" : undefined}
                       className={cn(
                         // The rail's pill, so "selected" reads the same here as
@@ -424,7 +457,13 @@ export function JsonSchemasSection() {
                       label={t("jsonSchemas.detail.duplicate")}
                       className="shrink-0"
                       onClick={() =>
-                        void createFrom(`${selected.name} (copy)`, selected.body)
+                        unlessBodyDirty(
+                          () =>
+                            void createFrom(
+                              `${selected.name} (copy)`,
+                              selected.body,
+                            ),
+                        )
                       }
                     />
                     <IconButton
@@ -553,7 +592,7 @@ export function JsonSchemasSection() {
             icon={Plus}
             disabled={schemas.length === 0}
             onClick={() =>
-              setEditingBinding({
+              editBinding({
                 id: "",
                 schemaId: selected?.id ?? schemas[0]?.id ?? "",
                 connectionId: null,
@@ -570,11 +609,12 @@ export function JsonSchemasSection() {
           </Button>
         }
       >
-        <BindingsTable onEdit={setEditingBinding} />
+        <BindingsTable onEdit={editBinding} />
         {editingBinding && (
           <BindingScopeFields
             binding={editingBinding}
             onClose={() => setEditingBinding(null)}
+            onDirtyChange={setBindingDirty}
           />
         )}
       </PrefGroup>

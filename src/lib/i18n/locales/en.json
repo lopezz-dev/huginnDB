@@ -27,7 +27,13 @@
     "confirmTitle": "Confirm",
     "confirm": "Confirm",
     "previous": "Previous",
-    "next": "Next"
+    "next": "Next",
+    "discardChanges": {
+      "title": "Discard changes?",
+      "message": "You have changes in this form that haven't been saved. If you close it now, they will be lost.",
+      "keepEditing": "Keep editing",
+      "discard": "Discard"
+    }
   },
   "sandbox": {
     "badge": "CANARY",

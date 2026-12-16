@@ -28,6 +28,12 @@
  * was open is not an error: the backend re-hashes the file, refuses, and hands
  * back the newer document. The editor goes "stale" and offers to reload, showing
  * what moved, instead of overwriting a colleague.
+ *
+ * **Leaving with unsaved edits asks first** (ADR #153): the scrim, Escape and
+ * the corner X go through `useDiscardGuard`, and so does *Reload* on a stale
+ * document, which replaces the draft without saying so. *Discard* is the
+ * user's own answer and does not ask again; a successful save reloads through
+ * `load` directly, never through the guard.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -44,6 +50,7 @@ import {
   type PublishProgress,
 } from "@/lib/bridges/origin-progress-bridge";
 import { useDebouncedPreview } from "@/lib/useDebouncedPreview";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { useConnections } from "@/stores/session/connections";
 import { useJsonSchemas } from "@/stores/jsonSchemas";
 import { useOriginEditor } from "@/stores/dialogs/originEditor";
@@ -159,6 +166,16 @@ export function OriginEditorOverlay() {
   const readOnly =
     !doc || doc.role !== "publisher" || !doc.writable.writable || loading;
 
+  // What closing would lose: the draft, and a passphrase typed into the
+  // Publish pane (Discard resets both, so both count). Not `dirty` alone,
+  // which also gates Save — a typed passphrase is not a revision to publish.
+  const unsaved =
+    dirty ||
+    passphrase.value !== "" ||
+    passphrase.confirm !== "" ||
+    passphrase.rotateFrom !== "";
+  const discard = useDiscardGuard(unsaved, (next) => !next && close());
+
   // A slot that has to be encrypted at save time is the only thing that makes
   // the passphrase mandatory; a document of verbatim envelopes needs none.
   const passphraseNeeded = useMemo(
@@ -238,7 +255,7 @@ export function OriginEditorOverlay() {
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && close()}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent
         tier="workbench"
         className="flex h-[92vh] max-w-[min(1400px,95vw)] flex-col"
@@ -276,7 +293,9 @@ export function OriginEditorOverlay() {
                 setDraft(doc.draft);
                 setPassphrase(NO_PASSPHRASE);
               }}
-              onReload={() => void load(doc.originId)}
+              // Loads their revision over the draft: asks first, since the
+              // button says "Reload", not "Discard".
+              onReload={() => discard.guard(() => void load(doc.originId))}
             />
 
             <div className="grid min-h-0 flex-1 grid-cols-[220px_1fr] overflow-hidden">

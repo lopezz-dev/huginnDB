@@ -34,13 +34,19 @@ export function ConfirmHost() {
   const current = useConfirmRequest((s) => s.current);
   const resolve = useConfirmRequest((s) => s.resolve);
 
+  // A form's unsaved edits (`confirmDiscard`) read as a question about the
+  // form, not about the server: its own title and labels, and no red button.
+  const discard = current?.tone === "discard";
+
   return (
     <Dialog open={!!current} onOpenChange={(open) => !open && resolve(false)}>
       {current && (
         <DialogContent tier="prompt">
           <DialogHeader>
             <DialogTitle className="text-sm">
-              {t("common.confirmTitle")}
+              {discard
+                ? t("common.discardChanges.title")
+                : t("common.confirmTitle")}
             </DialogTitle>
           </DialogHeader>
           <DialogBody>
@@ -50,10 +56,16 @@ export function ConfirmHost() {
           </DialogBody>
           <DialogActions
             onCancel={() => resolve(false)}
-            cancelLabel={t("common.cancel")}
-            confirmLabel={t("common.confirm")}
+            cancelLabel={
+              discard
+                ? t("common.discardChanges.keepEditing")
+                : t("common.cancel")
+            }
+            confirmLabel={
+              discard ? t("common.discardChanges.discard") : t("common.confirm")
+            }
             onConfirm={() => resolve(true)}
-            confirmVariant="destructive"
+            confirmVariant={discard ? "default" : "destructive"}
           />
         </DialogContent>
       )}

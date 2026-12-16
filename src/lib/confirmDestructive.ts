@@ -25,6 +25,7 @@
 
 import { usePreferences } from "@/stores/preferences/preferences";
 import { useConfirmRequest } from "@/stores/dialogs/confirmRequest";
+import i18n from "@/lib/i18n";
 
 export async function confirmDestructive(message: string): Promise<boolean> {
   const enabled = usePreferences.getState().prefs.ui.confirmDestructive;
@@ -56,4 +57,22 @@ export async function confirmIrreversible(message: string): Promise<boolean> {
   return useConfirmRequest
     .getState()
     .request({ tone: "irreversible", message });
+}
+
+/**
+ * Ask whether to throw away a form's unsaved edits — the question
+ * `useDiscardGuard` (`lib/discardGuard.tsx`) puts in front of every way of
+ * closing a dirty dialog.
+ *
+ * Ignores `ui.confirmDestructive` for the reason `confirmIrreversible` does:
+ * what the user typed exists nowhere else, so turning that preference off must
+ * not turn a stray click into lost work. A tone of its own rather than
+ * `irreversible`, because nothing on the server is at stake and the dialog
+ * says so — *Keep editing* / *Discard*, not a red *Confirm*.
+ */
+export async function confirmDiscard(message?: string): Promise<boolean> {
+  return useConfirmRequest.getState().request({
+    tone: "discard",
+    message: message ?? i18n.t("common.discardChanges.message"),
+  });
 }

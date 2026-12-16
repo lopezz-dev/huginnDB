@@ -71,6 +71,7 @@ import {
 } from "@/lib/policy/draft";
 import { api } from "@/lib/tauri";
 import { useDebouncedPreview } from "@/lib/useDebouncedPreview";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import { usePolicyEditor } from "@/stores/dialogs/policyEditor";
 import { cn } from "@/lib/utils";
 import type {
@@ -116,6 +117,9 @@ export function PolicyEditorDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [pristine, setPristine] = useState("");
+  // The text the editor opened with — the template when creating, which
+  // `pristine` (empty then) is not. What the discard guard compares against.
+  const [initial, setInitial] = useState("");
   const [pane, setPane] = useState<Pane>("roles");
   const [check, setCheck] = useState<PolicyDraftCheck | null>(null);
   const [previewUser, setPreviewUser] = useState("");
@@ -139,6 +143,7 @@ export function PolicyEditorDialog({
           ? formatDraft(templatePolicy(status.user))
           : d.text;
       setText(start);
+      setInitial(start);
       setPristine(d.anchor.kind === "file" ? d.text : "");
     } catch (e) {
       setLoadError(String(e));
@@ -156,6 +161,13 @@ export function PolicyEditorDialog({
     stale ||
     (!creating && !(doc.writable?.writable ?? false));
   const dirty = creating ? text.trim() !== "" : text !== pristine;
+  // What closing would lose (ADR #153). Not `dirty`, which also enables
+  // Create on an untouched template — opening the creator and closing it again
+  // loses nothing. Once created, the result screen holds nothing to lose.
+  const unsaved =
+    created === null &&
+    (text !== initial || (creating && createPath.trim() !== ""));
+  const discard = useDiscardGuard(unsaved, onOpenChange);
   const validationError = !parsed.ok ? parsed.error : (check?.validation.error ?? null);
 
   const runCheck = useCallback(() => {
@@ -284,7 +296,7 @@ export function PolicyEditorDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="workbench" className="flex h-[92vh] max-w-[min(1400px,95vw)] flex-col">
         {!doc && !loadError ? (
           <div className="flex flex-1 items-center justify-center">

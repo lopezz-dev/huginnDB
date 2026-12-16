@@ -19,6 +19,7 @@ import { Info } from "lucide-react";
 import { notify } from "@/lib/notify";
 import { useDocsDialog } from "@/stores/dialogs/docsDialog";
 import { useSettingsDialog } from "@/components/settings/useSettingsDialog";
+import { useScopeGuard } from "@/lib/discardGuard";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,7 @@ export function ConnectionsSection() {
   const connections = usePreferences(selectConnectionPrefs);
   const updateConnections = usePreferences((s) => s.updateConnections);
   const { t, i18n } = useTranslation();
+  const guard = useScopeGuard();
 
   const [stats, setStats] = useState<PoolStats | null>(null);
   const [releasing, setReleasing] = useState(false);
@@ -156,7 +158,8 @@ export function ConnectionsSection() {
             <IconButton
               icon={Info}
               label={t("settings.connections.live.explain")}
-              onClick={explain}
+              // Closes Settings: through the dialog's discard guard (ADR #153).
+              onClick={() => guard(() => void explain())}
             />
           </div>
         </PrefRow>

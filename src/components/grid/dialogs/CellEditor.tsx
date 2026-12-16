@@ -68,6 +68,8 @@ import { useSessionPanelLayout } from "@/stores/session/panelLayout";
 import { cn, formatNumber } from "@/lib/utils";
 import { formatForDisplay } from "@/lib/keybindings";
 import { useFullscreenToggle } from "@/lib/useFullscreenToggle";
+import { useDiscardGuard } from "@/lib/discardGuard";
+import { escapeOwnedByEditor } from "@/lib/monaco/escapeOwnedByEditor";
 import { Kbd } from "@/components/ui/kbd";
 import { editorOptionsFromPrefs } from "@/lib/monaco/editorOptions";
 import { useEditorOptions } from "@/lib/monaco/useEditorOptions";
@@ -326,9 +328,14 @@ export function CellEditor({
   // Lazy initialiser, not a plain value: the grid mounts this dialog already
   // `open`, so without it there is one committed paint showing the raw text
   // before the effect below swaps in the formatted one.
-  const [value, setValue] = useState(() =>
+  //
+  // `baseline` is that same seed, kept so the discard guard compares against
+  // what the dialog opened with — the auto-format is not an edit of the
+  // user's, so a cell that was only reformatted on open closes without asking.
+  const [baseline, setBaseline] = useState(() =>
     autoFormatOnOpen(initialValue ?? "", detected, autoFormatPrefs, driver),
   );
+  const [value, setValue] = useState(baseline);
   const [language, setLanguage] = useState<ContentLanguage>(detected);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -373,15 +380,26 @@ export function CellEditor({
   // through an edit would throw away what they had typed.
   useEffect(() => {
     if (open) {
-      setValue(
-        autoFormatOnOpen(initialValue ?? "", detected, autoFormatPrefs, driver),
+      const seed = autoFormatOnOpen(
+        initialValue ?? "",
+        detected,
+        autoFormatPrefs,
+        driver,
       );
+      setBaseline(seed);
+      setValue(seed);
       setLanguage(detected);
       setSaveError(null);
       setEditorKey((k) => k + 1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialValue]);
+
+  // A read-only cell holds nothing to lose; an editable one does once its
+  // buffer differs from the seed. Saving and "move to side panel" (which
+  // hands the live buffer over) close through `onOpenChange` directly.
+  const dirty = canSave && value !== baseline;
+  const discard = useDiscardGuard(dirty, onOpenChange);
 
   async function handleSave() {
     if (!onSave) return;
@@ -420,13 +438,20 @@ export function CellEditor({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent
         tier={fullscreen ? "workbench" : "panel"}
         className={cn(
           "flex flex-col overflow-hidden",
           fullscreen ? "rounded-none border-0" : "h-[80vh] max-w-5xl",
         )}
+        // Escape is not a close request while it belongs to something else:
+        // leaving fullscreen (`useFullscreenToggle` handles that key) or
+        // dismissing one of Monaco's own widgets. Without this Radix also
+        // reads it as a close, which on an edited buffer now asks to discard.
+        onEscapeKeyDown={(e) => {
+          if (fullscreen || escapeOwnedByEditor(e)) e.preventDefault();
+        }}
       >
         {/* The header rail (border-b, rail padding, the close button's pr-10
             gap) is the `panel`/`workbench` tier's own chrome now — see
@@ -510,6 +535,9 @@ export function CellEditor({
               {t("common.save")}
             </span>
           )}
+          {/* Labelled "Discard" when editable: pressing it *is* the answer
+              the guard would ask for, so it closes directly. The scrim,
+              Escape and the X still go through `discard`. */}
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {readonly ? t("common.close") : t("cellEditor.discard")}
           </Button>

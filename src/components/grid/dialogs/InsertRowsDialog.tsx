@@ -44,6 +44,8 @@ import { useMonacoTheme } from "@/lib/monaco/useMonacoTheme";
 import { useEditorOptions } from "@/lib/monaco/useEditorOptions";
 import { EditorContextMenu, useMenuEditor } from "@/components/menus/EditorContextMenu";
 import { useAsyncSubmit } from "@/lib/useAsyncSubmit";
+import { useDiscardGuard } from "@/lib/discardGuard";
+import { escapeOwnedByEditor } from "@/lib/monaco/escapeOwnedByEditor";
 import { api } from "@/lib/tauri";
 import {
   selectEditorPrefs,
@@ -93,6 +95,11 @@ export function InsertRowsDialog({
     }
   }, [open, clearError]);
 
+  // The dialog opens on `INITIAL_SOURCE`, so anything else on screen is the
+  // user's. A successful insert closes through `onOpenChange` directly.
+  const dirty = source !== INITIAL_SOURCE;
+  const discard = useDiscardGuard(dirty, onOpenChange);
+
   const submit = useCallback(() => {
     if (!source.trim()) return;
     run(async () => {
@@ -135,8 +142,16 @@ export function InsertRowsDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent tier="panel" className="max-w-2xl">
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
+      <DialogContent
+        tier="panel"
+        className="max-w-2xl"
+        // Escape that closes the editor's suggest list or find widget is not
+        // a request to close the dialog (see `escapeOwnedByEditor`).
+        onEscapeKeyDown={(e) => {
+          if (escapeOwnedByEditor(e)) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("dataGrid.insertRows.title", { table })}</DialogTitle>
           <DialogDescription>{t("dataGrid.insertRows.hint")}</DialogDescription>
@@ -176,7 +191,7 @@ export function InsertRowsDialog({
           )}
         </DialogBody>
         <DialogActions
-          onCancel={() => onOpenChange(false)}
+          onCancel={discard.requestClose}
           cancelLabel={t("common.cancel")}
           onConfirm={submit}
           confirmLabel={

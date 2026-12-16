@@ -28,6 +28,7 @@ import {
 import { DialogActions } from "@/components/ui/dialog-actions";
 import { Input } from "@/components/ui/input";
 import { useAsyncSubmit } from "@/lib/useAsyncSubmit";
+import { useDiscardGuard } from "@/lib/discardGuard";
 
 export function NamePromptDialog({
   title,
@@ -70,44 +71,55 @@ export function NamePromptDialog({
   const trimmed = value.trim();
   const allowed = trimmed.length > 0 && (canSubmit?.(trimmed) ?? true);
 
+  // The dialog mounts per open, so `initialValue` is the baseline as-is: the
+  // current name for a rename, empty for a create. Controls a caller renders
+  // as `children` can add their own state with `useReportDirty` — they sit
+  // inside `discard.Scope` below. A successful `onSubmit` closes through the
+  // caller's own code, never through the guard.
+  const discard = useDiscardGuard(value !== initialValue, (open) => {
+    if (!open) onClose();
+  });
+
   const submit = () => {
     if (!allowed) return;
     run(() => onSubmit(trimmed));
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={discard.onOpenChange}>
       <DialogContent tier="prompt">
-        <DialogHeader>
-          <DialogTitle className="text-sm">{title}</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="space-y-2">
-          <DialogDescription className="text-xs">
-            {description}
-          </DialogDescription>
-          <Input
-            autoFocus
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={placeholder}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submit();
-            }}
+        <discard.Scope>
+          <DialogHeader>
+            <DialogTitle className="text-sm">{title}</DialogTitle>
+          </DialogHeader>
+          <DialogBody className="space-y-2">
+            <DialogDescription className="text-xs">
+              {description}
+            </DialogDescription>
+            <Input
+              autoFocus
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder={placeholder}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit();
+              }}
+            />
+            {children}
+            {error && (
+              <div className="text-xs text-destructive">
+                {formatError(error)}
+              </div>
+            )}
+          </DialogBody>
+          <DialogActions
+            onCancel={discard.requestClose}
+            cancelLabel={t("common.cancel")}
+            confirmLabel={submitting ? submittingLabel : submitLabel}
+            onConfirm={submit}
+            confirmDisabled={submitting || !allowed}
           />
-          {children}
-          {error && (
-            <div className="text-xs text-destructive">
-              {formatError(error)}
-            </div>
-          )}
-        </DialogBody>
-        <DialogActions
-          onCancel={onClose}
-          cancelLabel={t("common.cancel")}
-          confirmLabel={submitting ? submittingLabel : submitLabel}
-          onConfirm={submit}
-          confirmDisabled={submitting || !allowed}
-        />
+        </discard.Scope>
       </DialogContent>
     </Dialog>
   );

@@ -37,13 +37,18 @@
  * - **`isMongoSrv`** disables the SSH tunnel: an SRV URI resolves to several
  *   hosts, which a single-port tunnel cannot serve.
  *
+ * - **`dirty`** compares what is on screen with what the last `loadFields`
+ *   put there, so the dialog can ask before a close or a switch of profile
+ *   throws the edits away (`useDiscardGuard`, ADR #153). It lives here and not
+ *   in the dialog because only this hook knows which state is a field.
+ *
  * `trustedFingerprint` is server state rather than a field, but it lives here
  * because `loadFields` has to clear it: switching profiles must never leave the
  * previous host's fingerprint on screen. Its lookup is gated on `open` so a
  * closed dialog issues no IPC.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   buildMongoUri,
@@ -159,8 +164,13 @@ export function useConnectionForm(open: boolean) {
     null,
   );
 
+  /** Bumped by every `loadFields`; the effect below takes the new baseline
+   *  on the render that carries the loaded values. */
+  const [loadSeq, setLoadSeq] = useState(0);
+
   /** Load the form fields from `p`, or reset to defaults for a new draft. */
   function loadFields(p: ConnectionProfile | null) {
+    setLoadSeq((n) => n + 1);
     if (p) {
       setName(p.name);
       setGroup(p.group ?? "");
@@ -414,6 +424,31 @@ export function useConnectionForm(open: boolean) {
     setMongoFoldConflict(null);
   }
 
+  /**
+   * Every field the user can edit, as one comparable string. Secrets count as
+   * "typed or not", never by value: the comparison only needs to know whether
+   * something was entered, and the string has no business holding it.
+   * `trustedFingerprint` and `mongoFoldConflict` are left out — server state
+   * and a pending question, neither of them an edit.
+   */
+  const snapshot = JSON.stringify([
+    name, group, driver, host, port, database, username, password !== "",
+    ssl, maxConnections, operationTimeout, connectionString, authSource,
+    mongoDirectConnection, mongoUriManual, mongoExtraOptions, mssqlInstance,
+    mssqlTrustCert, mssqlAuth, route, vpnName, sshHost, sshPort, sshUsername,
+    sshAuthMethod, sshKeyPath, sshSecret !== "", sshLocalPort, sshHostKeyPolicy,
+  ]);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  /** What the last load put on screen; `null` until the first one. */
+  const [baseline, setBaseline] = useState<string | null>(null);
+  useEffect(() => {
+    if (loadSeq > 0) setBaseline(snapshotRef.current);
+  }, [loadSeq]);
+  /** Edited since the last `loadFields`. False before the first load, so a
+   *  form that never loaded anything is never reported as dirty. */
+  const dirty = baseline !== null && snapshot !== baseline;
+
   // Refresh the trusted fingerprint display whenever the SSH host:port
   // identity changes. Failures (no entry, transport error) just clear it.
   useEffect(() => {
@@ -482,5 +517,6 @@ export function useConnectionForm(open: boolean) {
     buildSshTunnel,
     // Loading a profile in
     loadFields,
+    dirty,
   };
 }

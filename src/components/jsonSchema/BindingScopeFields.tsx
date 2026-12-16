@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NativeSelect } from "@/components/ui/native-select";
 import { notify } from "@/lib/notify";
+import { confirmDiscard } from "@/lib/confirmDestructive";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,10 +26,15 @@ import type { JsonSchemaBinding } from "@/types";
 
 interface Props {
   binding: JsonSchemaBinding;
+  /** After a save, and after Cancel (which asks first when the row is
+   *  dirty). */
   onClose: () => void;
+  /** Whether the row holds edits not yet saved — for the section that owns
+   *  the discard question (ADR #153). Reported `false` when the row closes. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function BindingScopeFields({ binding, onClose }: Props) {
+export function BindingScopeFields({ binding, onClose, onDirtyChange }: Props) {
   const { t } = useTranslation();
   const schemas = useJsonSchemas((s) => s.schemas);
   const saveBinding = useJsonSchemas((s) => s.saveBinding);
@@ -41,6 +47,19 @@ export function BindingScopeFields({ binding, onClose }: Props) {
     setDraft(binding);
     setError(null);
   }, [binding.id]);
+
+  // Against the binding the row was opened with: a brand-new rule is clean
+  // until something is typed into it.
+  const dirty = JSON.stringify(draft) !== JSON.stringify(binding);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  function cancel() {
+    if (!dirty) onClose();
+    else void confirmDiscard().then((ok) => ok && onClose());
+  }
 
   async function save() {
     try {
@@ -145,7 +164,7 @@ export function BindingScopeFields({ binding, onClose }: Props) {
         >
           {t("common.save")}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onClose}>
+        <Button size="sm" variant="ghost" onClick={cancel}>
           {t("common.cancel")}
         </Button>
       </div>

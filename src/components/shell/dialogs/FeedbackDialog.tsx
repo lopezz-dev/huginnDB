@@ -30,6 +30,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/tauri";
 import { useFeedbackDialog } from "@/stores/dialogs/feedbackDialog";
+import { useDiscardGuard } from "@/lib/discardGuard";
 import type { Diagnostics, FeedbackKind } from "@/types";
 
 /** Render the optional diagnostics markdown block appended to the body. */
@@ -75,6 +76,16 @@ export function FeedbackDialog() {
       .then(setHasPat)
       .catch(() => setHasPat(false));
   }, [open, prefill]);
+
+  // The text the user wrote, against what the open-effect seeds from the
+  // prefill. The kind and diagnostics toggles are one click to redo. A typed,
+  // unsaved token counts too — only as "something is typed", so the secret
+  // itself never enters the comparison.
+  const dirty =
+    title !== (prefill?.title ?? "") ||
+    description !== (prefill?.description ?? "") ||
+    patInput.trim() !== "";
+  const discard = useDiscardGuard(dirty, setOpen);
 
   async function handleSavePat() {
     try {
@@ -169,7 +180,7 @@ export function FeedbackDialog() {
   ];
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={discard.onOpenChange}>
       <DialogContent tier="panel">
         <DialogHeader>
           <DialogTitle>{t("feedback.title")}</DialogTitle>
@@ -287,7 +298,7 @@ export function FeedbackDialog() {
             {t("feedback.noGithub")}
           </Button>
           <div className="flex gap-2">
-            <Button variant="ghost" onClick={() => setOpen(false)}>
+            <Button variant="ghost" onClick={discard.requestClose}>
               {t("common.cancel")}
             </Button>
             <Button
