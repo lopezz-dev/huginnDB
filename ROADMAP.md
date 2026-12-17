@@ -130,7 +130,24 @@ in a roadmap and now don't:
    write and maintain a `PKGBUILD` for the AUR, which is an external
    packaging/publishing step (an aur.archlinux.org account + SSH key), not a
    change to this repo's build.
-8. **macOS code signing, and Intel Macs.** An Apple Silicon `.dmg` ships with
+8. **Code signing on Windows and macOS, and Intel Macs.**
+
+   **Windows.** The NSIS `-setup.exe` is not Authenticode-signed, and that
+   costs more than the SmartScreen prompt the README documents. In December
+   2026 a user scanned the official `HuginnDB_1.40.1_x64-setup.exe` (its
+   SHA-256 matched the digest on the release) and VirusTotal reported 2
+   detections out of ~70, both machine-learning heuristics: Microsoft
+   `Trojan:Win32/Wacatac.B!ml` and Sophos `Generic ML PUA`. A new, unsigned
+   installer with few downloads is exactly what those models flag, and each
+   release is a new hash, so reporting the false positive to each vendor fixes
+   one version at a time. Signing is the fix that lasts: Azure Trusted Signing
+   (a monthly subscription, needs identity validation) or an OV/EV certificate,
+   wired into `release.yml` through tauri's `bundle.windows.signCommand` (or
+   `certificateThumbprint`) so the app binary, the installer and the
+   `huginndb-mcp` sidecar are all signed. Nothing is set up yet: no secret,
+   no signing step, no account.
+
+   **macOS.** An Apple Silicon `.dmg` ships with
    every release and CI builds and tests on macOS after each merge, but it is
    ad-hoc signed only: no Apple Developer ID or notarization yet (parallels
    the Windows SmartScreen situation documented in the README). Signing turns
