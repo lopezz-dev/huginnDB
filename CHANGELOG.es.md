@@ -166,6 +166,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Corregido
 
+- **Un fichero de conexiones que no se puede leer ya no se borra.** Si
+  `profiles.json` no se podía interpretar, o el sistema no dejaba a HuginnDB
+  abrirlo (sin permisos, o porque otro programa, como un antivirus o un cliente
+  de sincronización, lo tenía abierto), la app arrancaba con la lista de
+  conexiones vacía y el siguiente guardado de cualquier conexión escribía esa
+  lista encima del fichero, con lo que se perdían todas las conexiones
+  guardadas. Ahora el fichero se deja exactamente como está: la lista de
+  conexiones dice que no se ha podido leer, explica por qué y ofrece
+  **Reintentar**, y guardar una conexión se rechaza con la misma explicación
+  hasta que el fichero se pueda leer otra vez. Lo mismo vale para un fichero
+  que deja de poder leerse con la app abierta. No se copia ni se aparta nada.
+  Cuando el fichero se arregla o se restaura, **Reintentar** recupera las
+  conexiones sin reiniciar.
+
 - **Con «reducir movimiento» activado, una celda guardada sigue diciendo que
   se ha guardado.** El breve destello azul que confirma una edición en la
   rejilla de datos, o en un campo de la vista de lista de documentos, se

@@ -142,6 +142,9 @@
   },
   "connectionsTree": {
     "empty": "Aún no hay conexiones guardadas. Añade una desde Archivo → Nueva conexión.",
+    "loadFailed": "No se han podido leer tus conexiones guardadas",
+    "loadFailedHint": "El fichero de conexiones se ha dejado tal cual y no se guardará ninguna conexión hasta que se pueda leer. Arréglalo o restáuralo y vuelve a intentarlo.",
+    "retryLoad": "Reintentar",
     "connect": "Conectar",
     "editConnection": "Editar conexión",
     "openInNewWindow": "Abrir en una ventana nueva",

@@ -152,6 +152,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A connections file that cannot be read is no longer erased.** If
+  `profiles.json` did not parse, or the system would not let HuginnDB open it
+  (no permission, or another program such as an antivirus or a sync client
+  holding it), the app started with an empty connection list, and the next
+  save of any connection wrote that list over the file, so every saved
+  connection was gone. Now the file is left exactly as it is: the connection
+  list says it could not be read, shows why and offers **Retry**, and saving a
+  connection is refused with the same explanation until the file can be read
+  again. The same applies to a file that becomes unreadable while the app is
+  running. Nothing is copied or moved aside. Once the file is fixed or
+  restored, **Retry** brings the connections back without restarting.
+
 - **With "reduce motion" turned on, a saved cell still says it saved.** The
   short blue pulse that confirms an edit in the data grid, or a field in the
   document list view, was switched off entirely when the operating system asks

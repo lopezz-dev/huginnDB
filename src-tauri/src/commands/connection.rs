@@ -11,7 +11,6 @@ use crate::log_bus::{self, LogEntry, LogKind};
 use crate::net::route::RouteSource;
 use crate::ssh_known_hosts;
 use crate::state::{ActivePool, AppState, ConnectionProfile, Driver, PoolOrigin, StartupArgs};
-use crate::store;
 use crate::transfer::{
     self, ConflictAction, ConflictResolution, ExportFile, ImportAnalysis, ImportResult,
     KIND_PROFILES,
@@ -325,8 +324,15 @@ pub fn edited_connections(state: State<'_, AppState>) -> AppResult<Vec<String>> 
 }
 
 /// Return every saved profile.
+///
+/// While `profiles.json` cannot be read this is also the retry: it reads the
+/// file again and, until that works, fails with
+/// [`AppError::ProfilesUnreadable`] rather than answering with the empty list
+/// the app started with — which would look like a fresh install, and is what
+/// the user used to see right before the next save erased the file.
 #[tauri::command]
 pub fn list_profiles(state: State<'_, AppState>) -> AppResult<Vec<ConnectionProfile>> {
+    state.profiles_file.recover(&state.profiles)?;
     Ok(state.profiles.read().clone())
 }
 
@@ -415,7 +421,7 @@ pub fn save_profile(
         } else {
             profiles.push(profile.clone());
         }
-        store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
     }
     let _ = app.emit(PROFILES_CHANGED_EVENT, ());
     Ok(profile)
@@ -594,7 +600,7 @@ fn set_local_flag(
             }
         }
         if changed > 0 {
-            store::save_profiles(&profiles)?;
+            state.profiles_file.save(&profiles)?;
         }
         changed
     };
@@ -830,7 +836,7 @@ pub fn delete_profile(app: AppHandle, state: State<'_, AppState>, id: String) ->
             .iter()
             .position(|p| p.id == id)
             .map(|i| profiles.remove(i));
-        store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
         removed
     };
     if let Some(p) = removed {
@@ -862,7 +868,7 @@ pub fn delete_profile(app: AppHandle, state: State<'_, AppState>, id: String) ->
 /// `tab_state.json`, and forty global `profiles-changed` events — each of which
 /// makes *every* open window re-read the profile list and re-render the tree,
 /// the status bar and the rail. Atomicity was never the argument
-/// (`save_profiles` is already atomic, so a crash mid-loop left a consistent
+/// (saving profiles is already atomic, so a crash mid-loop left a consistent
 /// partial delete); the arguments are O(1) writes, one event, one place to
 /// express the origin refusal where a future caller — the CLI, the MCP
 /// connector — cannot route around it, and a report instead of a silent
@@ -890,7 +896,7 @@ pub fn delete_profiles(
             .cloned()
             .collect();
         profiles.retain(|p| !doomed.contains(p.id.as_str()));
-        store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
         report.deleted = plan.delete;
         removed
     };
@@ -2090,6 +2096,7 @@ pub async fn import_profiles(
     conflict_resolutions: Vec<ConflictResolution>,
 ) -> AppResult<ImportResult> {
     let profiles_lock = state.profiles.clone();
+    let profiles_file = state.profiles_file.clone();
     let json_schemas_lock = state.json_schemas.clone();
     let app_for_task = app.clone();
     let window_label = window.label().to_string();
@@ -2126,7 +2133,7 @@ pub async fn import_profiles(
                     );
                 },
             )?;
-            store::save_profiles(&profiles)?;
+            profiles_file.save(&profiles)?;
             (result, overwritten_ids)
         };
 

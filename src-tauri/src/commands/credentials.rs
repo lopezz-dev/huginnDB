@@ -126,7 +126,7 @@ pub fn set_personal_credentials(
             .find(|p| p.id == profile_id)
             .ok_or_else(|| AppError::NotFound(format!("profile {profile_id}")))?;
         entry.personal_username = updated.personal_username.clone();
-        crate::store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
     }
     let _ = app.emit(crate::commands::connection::PROFILES_CHANGED_EVENT, ());
     describe(&state, &updated)
@@ -158,7 +158,7 @@ pub fn clear_personal_credentials(
             .ok_or_else(|| AppError::NotFound(format!("profile {profile_id}")))?;
         entry.personal_username = None;
         let updated = entry.clone();
-        crate::store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
         updated
     };
     if let Some(origin_id) = &updated.origin_id {

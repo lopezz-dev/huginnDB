@@ -10,7 +10,6 @@ use crate::commands::connection::{
 use crate::error::{AppError, AppResult};
 use crate::prefs::{self, Preferences};
 use crate::state::{AppState, ConnectionProfile};
-use crate::store;
 use crate::tab_state::{self, ConnectionTabState, Environment, LaunchState, Origin};
 use crate::transfer::{
     self, ConflictAction, ConflictResolution, EnvironmentExportFile, EnvironmentImportAnalysis,
@@ -743,6 +742,7 @@ pub async fn import_environment(
     conflict_resolutions: Vec<ConflictResolution>,
 ) -> AppResult<EnvironmentImportResult> {
     let profiles_lock = state.profiles.clone();
+    let profiles_file = state.profiles_file.clone();
     let json_schemas_lock = state.json_schemas.clone();
     let tab_state_lock = state.tab_state.clone();
     let app_for_task = app.clone();
@@ -780,7 +780,7 @@ pub async fn import_environment(
                     );
                 },
             )?;
-            store::save_profiles(&profiles)?;
+            profiles_file.save(&profiles)?;
             (result, id_map, overwritten_ids)
         };
         let _ = app_for_task.emit(PROFILES_CHANGED_EVENT, ());
