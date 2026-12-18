@@ -152,6 +152,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **With "reduce motion" turned on, a saved cell still says it saved.** The
+  short blue pulse that confirms an edit in the data grid, or a field in the
+  document list view, was switched off entirely when the operating system asks
+  for less motion — and since the stored value looks exactly like the one you
+  typed, those users had no sign that the write went through. Now the cell
+  gets a brief, still blue tint instead of the pulse: the confirmation stays
+  and the movement goes. The same applies to the highlight on a setting you
+  jump to from search. A test now lists every place that uses the pulse and
+  why, so it is added on purpose rather than by habit.
+
+- **Jumping to a setting from search scrolls to it, and the highlight goes
+  away.** Picking a result in the Preferences search opened the right section
+  but did not scroll: a setting further down stayed out of sight. The blue
+  ring meant to mark it for a moment also stayed on until you left the
+  section. Both now work as intended — the setting is brought into view and
+  lit for about a second and a half.
+
 - **MCP connector: a database named on a SQL connection is reached, not
   silently ignored.** On SQL Server, MySQL and Postgres the connector dropped a
   `database` argument without a word — `run_query` documented it as MongoDB

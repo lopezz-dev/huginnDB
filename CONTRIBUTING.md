@@ -183,7 +183,13 @@ grid had no confirmation at all, so silence had to be read as success. Use
 `animate-brand-flash`, one shot, on the thing that changed, and fire it **after
 the result has landed** — every save path refetches, so the pulse then confirms
 the stored value rather than the keystrokes, and a rejected write throws before
-it can ever look like a success.
+it can ever look like a success. The one other thing the pulse may say is
+"you arrived here": a jump that lands on something that was off-screen (a
+setting reached from search). Each consumer is listed, with its reason, in
+`src/lib/brandFlash.contract.test.ts`, and a new one fails there until it is.
+Under `prefers-reduced-motion` the pulse becomes a still tint held for as long
+as the class is on (`src/index.css`) — the motion goes, the confirmation stays;
+do not hand-roll a different fallback at the call site.
 
 **Where the decision goes matters as much as the decision.** All four are easy
 to apply at a call site and wrong to leave there. The grid fires a save from

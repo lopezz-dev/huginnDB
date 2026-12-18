@@ -128,6 +128,28 @@ input[type="password"]::-ms-clear {
       transition-duration: 0.001ms !important;
       scroll-behavior: auto !important;
     }
+
+    /* …which on its own would also delete what `animate-brand-flash` says.
+       That pulse is not decoration: on an in-place write it is the only
+       thing that tells "stored" from "typed" (convention #61), so collapsing
+       it to 0.001ms left a reduced-motion user with no confirmation at all.
+       Keep the information, drop the movement: a flat brand tint held for
+       exactly as long as the consumer keeps the class on (700ms for a saved
+       cell), then gone — a state change, not an animation.
+       `background-image` rather than `background-color` on purpose: a pinned
+       cell paints its colour inline and a list-view field row has
+       `hover:bg-accent` — under the pointer right after an edit — and both
+       would win over a colour, while an image layers on top of either. The
+       box-shadow the pulse animates is out too, since the active cell's ring
+       is a box-shadow and the saved cell is usually the active one. It is a
+       solid fill written as a gradient only because that is how CSS spells
+       a colour as an image. */
+    .animate-brand-flash {
+      background-image: linear-gradient(
+        color-mix(in srgb, var(--brand) 16%, transparent),
+        color-mix(in srgb, var(--brand) 16%, transparent)
+      );
+    }
   }
 }
 

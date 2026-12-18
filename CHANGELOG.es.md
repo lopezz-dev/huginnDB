@@ -166,6 +166,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Corregido
 
+- **Con «reducir movimiento» activado, una celda guardada sigue diciendo que
+  se ha guardado.** El breve destello azul que confirma una edición en la
+  rejilla de datos, o en un campo de la vista de lista de documentos, se
+  apagaba del todo cuando el sistema operativo pide menos movimiento, y como el
+  valor guardado se ve igual que el que has escrito, esos usuarios no tenían
+  ninguna señal de que la escritura hubiera llegado. Ahora la celda recibe un
+  tinte azul breve y quieto en lugar del destello: la confirmación se queda y
+  el movimiento se va. Lo mismo vale para el resaltado de un ajuste al que
+  saltas desde la búsqueda. Un test lista ahora cada sitio que usa el destello
+  y por qué, para que se añada a propósito y no por costumbre.
+
+- **Saltar a un ajuste desde la búsqueda lo muestra, y el resaltado se va.**
+  Elegir un resultado en la búsqueda de Preferencias abría la sección correcta
+  pero no se desplazaba: un ajuste más abajo seguía fuera de la vista. El
+  anillo azul que debía marcarlo un momento tampoco se iba hasta salir de la
+  sección. Ahora las dos cosas funcionan como debían: el ajuste aparece en
+  pantalla y queda resaltado durante un segundo y medio.
+
 - **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en
   vez de ignorarse en silencio.** En SQL Server, MySQL y Postgres el conector
   descartaba el argumento `database` sin avisar: `run_query` lo documentaba

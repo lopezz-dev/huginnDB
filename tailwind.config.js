@@ -186,7 +186,10 @@ export default {
       keyframes: {
         // "Pequeños destellos azules al completar acciones" — one short brand
         // pulse on the element that just succeeded. Not a loop: it fires once
-        // and leaves nothing behind.
+        // and leaves nothing behind. Three consumers, and the rule for adding
+        // a fourth is CONTRIBUTING → "Feedback and transition state". Under
+        // `prefers-reduced-motion` it becomes a static tint instead of
+        // vanishing — see the reduced-motion block in `src/index.css`.
         "brand-flash": {
           "0%": { boxShadow: "0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent)" },
           "70%": { boxShadow: "0 0 0 6px color-mix(in srgb, var(--brand) 0%, transparent)" },
