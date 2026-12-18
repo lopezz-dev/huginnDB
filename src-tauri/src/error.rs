@@ -110,6 +110,12 @@ pub enum AppError {
     #[error("vault error: {0}")]
     Vault(String),
 
+    /// `profiles.json` exists but cannot be read or parsed, so it is left as
+    /// it is and no save may replace it (`crate::store::ProfilesFile`). Never
+    /// read as "no connections": that is how the next save used to erase it.
+    #[error("connections file unreadable: {0}")]
+    ProfilesUnreadable(String),
+
     /// A VPN profile could not be imported, read or opened (`crate::vpn`).
     #[error("vpn error: {0}")]
     Vpn(String),

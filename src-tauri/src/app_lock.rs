@@ -146,7 +146,7 @@ pub async fn announce(app: &AppHandle) {
     sync_gate(app.state::<AppState>().inner());
     // A MongoDB password still inside a saved connection string could not move
     // to the vault while it was locked; now it can.
-    if crate::credentials::migrate_embedded_passwords(&app.state::<AppState>().profiles) {
+    if crate::credentials::migrate_embedded_passwords(app.state::<AppState>().inner()) {
         let _ = app.emit(crate::commands::connection::PROFILES_CHANGED_EVENT, ());
     }
     crate::bridge::server::reconcile(app).await;

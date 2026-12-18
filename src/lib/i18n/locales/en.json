@@ -142,6 +142,9 @@
   },
   "connectionsTree": {
     "empty": "No saved connections yet. Add one from File → New connection.",
+    "loadFailed": "Your saved connections could not be read",
+    "loadFailedHint": "The connections file has been left as it is, and no connection will be saved until it can be read. Fix or restore the file, then retry.",
+    "retryLoad": "Retry",
     "connect": "Connect",
     "editConnection": "Edit connection",
     "openInNewWindow": "Open in new window",

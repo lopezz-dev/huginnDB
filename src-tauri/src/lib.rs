@@ -369,7 +369,7 @@ pub fn run() {
                 // saved inside a connection string by an older version moves
                 // to the keychain. Locked, the vault refuses and the sweep
                 // runs again on unlock (`app_lock::announce`).
-                credentials::migrate_embedded_passwords(&app.state::<AppState>().profiles);
+                credentials::migrate_embedded_passwords(app.state::<AppState>().inner());
             }
             // The VPN sessions: only the app has them, so only the app sets
             // the slot; the MCP connector on its own refuses a route through a

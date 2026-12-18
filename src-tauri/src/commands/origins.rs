@@ -409,7 +409,7 @@ pub fn set_secret_override(
             set_at: chrono::Utc::now().to_rfc3339(),
         });
         let updated = entry.clone();
-        crate::store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
         updated
     };
     let _ = app.emit(crate::commands::connection::PROFILES_CHANGED_EVENT, ());
@@ -437,7 +437,7 @@ pub fn clear_secret_override(
             .ok_or_else(|| AppError::NotFound(format!("profile {profile_id}")))?;
         entry.secret_override = None;
         let updated = entry.clone();
-        crate::store::save_profiles(&profiles)?;
+        state.profiles_file.save(&profiles)?;
         let origin_id = updated.origin_id.clone();
         (updated, origin_id)
     };
@@ -492,6 +492,7 @@ pub async fn sync_origin(
 ) -> AppResult<OriginSyncReport> {
     let connections = state.connections.clone();
     let profiles = state.profiles.clone();
+    let profiles_file = state.profiles_file.clone();
     let tab_state_lock = state.tab_state.clone();
     let schemas = state.json_schemas.clone();
     let policy = state.policy.clone();
@@ -499,6 +500,7 @@ pub async fn sync_origin(
         sync_origin_inner(
             &connections,
             &profiles,
+            &profiles_file,
             &tab_state_lock,
             &schemas,
             &policy,
@@ -532,6 +534,7 @@ pub async fn sync_origin(
 fn sync_origin_inner(
     connections: &Arc<RwLock<ActiveConnections>>,
     profiles_lock: &Arc<RwLock<Vec<ConnectionProfile>>>,
+    profiles_file: &crate::store::ProfilesFile,
     tab_state_lock: &Arc<RwLock<tab_state::PersistedTabState>>,
     schemas_lock: &Arc<RwLock<crate::json_schemas::JsonSchemaLibrary>>,
     policy: &crate::policy::SharedPolicy,
@@ -622,6 +625,7 @@ fn sync_origin_inner(
         merge_profiles_bundle(
             connections,
             profiles_lock,
+            profiles_file,
             policy,
             id,
             passphrase.as_deref(),
@@ -889,9 +893,13 @@ pub(crate) fn merge_into(
 /// — the connection-sync rules (ownership by `origin_id`, deferral while a
 /// pool is live, vanished detection) don't care which envelope they arrived
 /// in, only `sync_origin`'s caller does.
+// One over the limit since the profile list and its file travel as a pair:
+// this runs off the main thread, on clones of both rather than `AppState`.
+#[allow(clippy::too_many_arguments)]
 fn merge_profiles_bundle(
     connections: &Arc<RwLock<ActiveConnections>>,
     profiles_lock: &Arc<RwLock<Vec<ConnectionProfile>>>,
+    profiles_file: &crate::store::ProfilesFile,
     policy: &crate::policy::SharedPolicy,
     origin_id: &str,
     passphrase: Option<&str>,
@@ -926,7 +934,7 @@ fn merge_profiles_bundle(
     {
         let mut profiles = profiles_lock.write();
         report = merge_into(&mut profiles, origin_id, incoming, &live);
-        crate::store::save_profiles(&profiles)?;
+        profiles_file.save(&profiles)?;
     }
 
     // Which connections this machine has taken its own password over for, and
@@ -1047,7 +1055,7 @@ fn merge_profiles_bundle(
         for p in profiles.iter_mut().filter(|p| superseded.contains(&p.id)) {
             p.secret_override = None;
         }
-        crate::store::save_profiles(&profiles)?;
+        profiles_file.save(&profiles)?;
     }
     report.superseded = superseded;
 

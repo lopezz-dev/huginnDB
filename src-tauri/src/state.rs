@@ -442,7 +442,7 @@ pub struct ConnectionProfile {
     /// Session-only profile that must never be persisted to `profiles.json`.
     /// Set for ad-hoc connections opened from the CLI (`--host …`): they live
     /// in `state.profiles` in memory so the explorer / tabs / `pool_for` treat
-    /// them like any other connection, but [`crate::store::save_profiles`]
+    /// them like any other connection, but [`crate::store::ProfilesFile::save`]
     /// filters them out, so they vanish on the next launch. The matching
     /// password is already in-memory only (handed straight to `connect`), so
     /// nothing about an ephemeral profile ever touches disk or the keychain.
@@ -1547,6 +1547,11 @@ pub struct AppState {
     pub vpn: std::sync::OnceLock<Arc<crate::vpn::registry::VpnRegistry>>,
     /// Persisted profiles loaded from disk.
     pub profiles: Arc<RwLock<Vec<ConnectionProfile>>>,
+    /// The way `profiles` reaches disk, and the only one: it refuses to write
+    /// over a `profiles.json` it could not read (`crate::store`'s module doc).
+    /// An `Arc` because the import commands save from a blocking task that
+    /// holds clones rather than the state.
+    pub profiles_file: Arc<crate::store::ProfilesFile>,
     /// User-tunable preferences loaded from `prefs.json`.
     pub prefs: Arc<RwLock<crate::prefs::Preferences>>,
     /// Per-connection tab state loaded from `tab_state.json`.
@@ -1714,7 +1719,10 @@ impl AppState {
         // Without this, a profile synced from the deduped-away id would be
         // left with a dangling `origin_id` pointing at nothing.
         let (tab_state, origin_id_remap) = crate::tab_state::load_tab_state();
-        let mut profiles = crate::store::load_profiles().unwrap_or_default();
+        // An unreadable file loads as an empty list, but `profiles_file` then
+        // refuses every save until it can read it again — so neither the remap
+        // below nor anything later can write that empty list over it.
+        let (profiles_file, mut profiles) = crate::store::ProfilesFile::load();
         if !origin_id_remap.is_empty() {
             let mut changed = false;
             for p in &mut profiles {
@@ -1730,7 +1738,7 @@ impl AppState {
             // (and re-applies harmlessly) on the next launch, since it's a
             // pure function of the still-unmigrated tab_state.json blob.
             if changed {
-                let _ = crate::store::save_profiles(&profiles);
+                let _ = profiles_file.save(&profiles);
             }
             let _ = crate::tab_state::save_tab_state(&tab_state);
         }
@@ -1743,6 +1751,7 @@ impl AppState {
             mcp_bridge: parking_lot::Mutex::new(None),
             vpn: std::sync::OnceLock::new(),
             profiles: Arc::new(RwLock::new(profiles)),
+            profiles_file: Arc::new(profiles_file),
             prefs: Arc::new(RwLock::new(prefs)),
             tab_state: Arc::new(RwLock::new(tab_state)),
             json_schemas: Arc::new(RwLock::new(json_schemas)),

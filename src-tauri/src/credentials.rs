@@ -213,9 +213,8 @@ pub fn secure_embedded_password(profile: &mut ConnectionProfile) -> AppResult<bo
 ///
 /// Called from the desktop app only, never the MCP sidecar: two processes
 /// rewriting `profiles.json` is a race this does not need to start.
-pub fn migrate_embedded_passwords(
-    profiles_lock: &parking_lot::RwLock<Vec<ConnectionProfile>>,
-) -> bool {
+pub fn migrate_embedded_passwords(state: &crate::state::AppState) -> bool {
+    let profiles_lock = &state.profiles;
     let needs_work = |p: &ConnectionProfile| {
         !p.ephemeral
             && p.driver == Driver::Mongo
@@ -237,8 +236,10 @@ pub fn migrate_embedded_passwords(
     }
     if changed {
         // Best effort, like the rest of startup: a failed write leaves the old
-        // file, and the next sweep finds the same work and redoes it.
-        let _ = crate::store::save_profiles(&profiles);
+        // file, and the next sweep finds the same work and redoes it. That
+        // includes a file that cannot be read, which `profiles_file` refuses
+        // to write over at all.
+        let _ = state.profiles_file.save(&profiles);
     }
     changed
 }

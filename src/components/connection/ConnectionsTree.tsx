@@ -46,7 +46,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
-import { DatabaseBackup, DatabaseZap, ListFilter, PlugZap } from "lucide-react";
+import { DatabaseBackup, DatabaseZap, FileWarning, ListFilter, PlugZap } from "lucide-react";
 import { SearchField } from "@/components/ui/search-field";
 import { MICRO_HEADING } from "@/components/ui/styles";
 import { BadgeDot, IconButton } from "@/components/ui/icon-button";
@@ -111,6 +111,12 @@ import type { ConnectionProfile } from "@/types";
 export function ConnectionsTree() {
   const { t } = useTranslation();
   const profiles = useConnections((s) => s.profiles);
+  // Why the list could not be loaded, if it could not. The backend answers
+  // `list_profiles` with an error while `profiles.json` is unreadable rather
+  // than an empty list, so this is what tells "the file is broken" apart from
+  // "nothing saved yet" — the toast `refresh` raises is gone in seconds.
+  const loadError = useConnections((s) => s.error);
+  const retryLoad = useConnections((s) => s.refresh);
   const active = useConnections((s) => s.active);
   const lostConnections = useConnectionHealth((s) => s.lost);
   const editedConnections = useConnectionHealth((s) => s.edited);
@@ -675,6 +681,28 @@ export function ConnectionsTree() {
 
   const metric = usePreferences((s) => s.prefs.ui.schemaTableMetric);
   const openKeys = useOpenTableKeys();
+  if (profiles.length === 0 && loadError) {
+    return (
+      <EmptyState
+        icon={FileWarning}
+        tone="error"
+        title={t("connectionsTree.loadFailed")}
+        hint={t("connectionsTree.loadFailedHint")}
+        notice={loadError}
+        noticeTone="warning"
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => void retryLoad()}
+          >
+            {t("connectionsTree.retryLoad")}
+          </Button>
+        }
+      />
+    );
+  }
   if (profiles.length === 0) {
     return <EmptyState icon={DatabaseZap} title={t("connectionsTree.empty")} />;
   }
