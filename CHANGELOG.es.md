@@ -166,6 +166,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
 
 ### Corregido
 
+- **MongoDB: un documento cuyo `_id` es una cadena hexadecimal se puede editar
+  y borrar otra vez, y también uno con un UUID como clave.** La tabla muestra
+  un `ObjectId` como sus 24 dígitos hexadecimales, y todas las escrituras
+  volvían a leer cualquier cadena así como un `ObjectId`. Un documento cuyo
+  `_id` era de verdad una cadena con esa forma (un hash, un id de otro sistema)
+  quedaba fuera de alcance: guardar una celda no cambiaba nada y borrar la fila
+  no borraba nada, sin error en ningún caso. Pasaba lo mismo con `update_cell`
+  y `delete_rows` del conector MCP. Ahora la escritura pregunta a la colección
+  cuál de los tipos posibles de `_id` existe y usa ese, con una consulta rápida
+  por `_id`. Si una colección tiene a la vez un `ObjectId` y una cadena con los
+  mismos dígitos, la escritura se rechaza con un mensaje en vez de elegir uno.
+  Un `_id` UUID se mostraba como `Binary(Uuid, 16 bytes)`, sin bytes con los
+  que encontrarlo. Ahora un UUID estándar se muestra con su texto con guiones y
+  con el tipo `UUID`, y se edita en línea como cualquier otro valor. Filtrar
+  `_id` por un valor (también *Filtrar por este valor* y la carga de una fila
+  recortada) encuentra todos los tipos que ese valor puede ser. Ver ADR #154.
+
 - **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en
   vez de ignorarse en silencio.** En SQL Server, MySQL y Postgres el conector
   descartaba el argumento `database` sin avisar: `run_query` lo documentaba

@@ -244,7 +244,16 @@ Three things about it are deliberate:
   `Binary`, `DbPointer`, `MinKey`, `MaxKey`. The grid shows
   `Binary(Generic, 12 bytes)`, and committing that text is not a thing anyone
   wants. The type picker is their escape hatch — it writes a fresh value of the
-  chosen type.
+  chosen type. A standard UUID is the exception: it shows as its hyphenated
+  text, is typed `UUID`, and edits like any other value.
+
+**A document is found by the `_id` you see, whatever its type.** An `ObjectId`
+and a string of the same 24 hex digits look identical in the grid, so an edit,
+a delete or a paste asks the collection which of the two exists and writes to
+that one. The same goes for a UUID, a date or a decimal `_id` shown as text. If
+a collection holds *both* (an `ObjectId` and a string with the same digits), the
+grid cannot tell those two rows apart, and it refuses rather than pick one: edit
+them from the query editor with `ObjectId("…")` or a quoted string.
 
 **Unfolding is one gesture, not one per level.** Every document card carries a
 chevron beside its field count that opens (or folds) every nested object in that
@@ -384,7 +393,6 @@ A **view** can't be renamed — recreate it under the new name.
 | `.sql` export / import | Not applicable. A collection exports and imports as **JSON** instead (**Export collection (JSON)** in its context menu). |
 | `$jsonSchema` validator editor | Open on the roadmap. Read/write a collection's validator via `collMod`. |
 | Multi-document transactions | Open. Needs an explicit `ClientSession` threaded through the CRUD helpers; a replica set is required server-side. |
-| Typed `_id` round-trip | Open. A 24-hex-character `_id` is treated as an `ObjectId`; a genuine 24-hex *string* `_id` is the one ambiguous case. |
 | `explain` | Open. The aggregation editor previews output but shows no query plan. |
 | `mongodb+srv://` through an SSH tunnel | Open. See "Connecting" above. |
 

@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use super::schema::resolve_db;
 use super::shell::{self, MongoOp};
 use super::values::{
-    bson_to_json, bson_type_name, bson_type_tree, id_to_bson, json_to_bson, string_to_bson,
+    bson_to_json, bson_type_name, bson_type_tree, id_candidates, id_to_bson, json_to_bson,
+    string_to_bson,
 };
 
 /// Collect a cursor of documents without pulling in an external `Stream` trait
@@ -668,7 +669,9 @@ pub(crate) fn describe_find_shell(q: &TableQuery) -> AppResult<String> {
 }
 
 /// Build a Mongo filter document from the grid's column filters + free-text
-/// search. `_id` equality/inequality reconstructs the BSON `_id` (ObjectId-aware).
+/// search. `_id` equality/membership matches every BSON value the displayed
+/// `_id` could be (ADR #154); its range comparisons read it as an ObjectId
+/// when it looks like one.
 ///
 /// `pub(crate)` (rather than private) so `commands::mongo::export_collection`
 /// can reuse it to scope a collection export to the DataGrid's current
@@ -692,14 +695,18 @@ pub(crate) fn build_filter(
         let clause = match f.op {
             FilterOp::IsNull => doc! { &f.column: { "$eq": Bson::Null } },
             FilterOp::IsNotNull => doc! { &f.column: { "$ne": Bson::Null } },
-            FilterOp::Eq => {
-                let v = field_value(&f.column, &f.value);
-                doc! { &f.column: v }
-            }
-            FilterOp::Ne => {
-                let v = field_value(&f.column, &f.value);
-                doc! { &f.column: { "$ne": v } }
-            }
+            // On `_id` an equality matches every type the displayed value
+            // could be ([`id_candidates`]): what "the row I am looking at"
+            // means when the display cannot say. This is also how a trimmed
+            // row is loaded back by its `_id` (ADR #133).
+            FilterOp::Eq => match field_values(&f.column, std::slice::from_ref(&f.value)) {
+                mut vs if vs.len() == 1 => doc! { &f.column: vs.swap_remove(0) },
+                vs => doc! { &f.column: { "$in": vs } },
+            },
+            FilterOp::Ne => match field_values(&f.column, std::slice::from_ref(&f.value)) {
+                mut vs if vs.len() == 1 => doc! { &f.column: { "$ne": vs.swap_remove(0) } },
+                vs => doc! { &f.column: { "$nin": vs } },
+            },
             FilterOp::Gt => doc! { &f.column: { "$gt": field_value(&f.column, &f.value) } },
             FilterOp::Gte => doc! { &f.column: { "$gte": field_value(&f.column, &f.value) } },
             FilterOp::Lt => doc! { &f.column: { "$lt": field_value(&f.column, &f.value) } },
@@ -736,12 +743,10 @@ pub(crate) fn build_filter(
             // also already correct: `$in: []` matches nothing, `$nin: []`
             // matches everything.
             FilterOp::In => {
-                let vs: Vec<Bson> = f.values.iter().map(|v| field_value(&f.column, v)).collect();
-                doc! { &f.column: { "$in": vs } }
+                doc! { &f.column: { "$in": field_values(&f.column, &f.values) } }
             }
             FilterOp::NotIn => {
-                let vs: Vec<Bson> = f.values.iter().map(|v| field_value(&f.column, v)).collect();
-                doc! { &f.column: { "$nin": vs } }
+                doc! { &f.column: { "$nin": field_values(&f.column, &f.values) } }
             }
         };
         clauses.push(clause);
@@ -774,13 +779,26 @@ pub(crate) fn build_filter(
     }
 }
 
-/// Convert a filter value to BSON, treating `_id` specially so an ObjectId
-/// rendered as a hex string round-trips to a real ObjectId.
+/// Convert a filter value to BSON for a comparison that takes one value
+/// (`$gt`, `$lte`, a range), treating `_id` specially so an ObjectId rendered
+/// as a hex string round-trips to a real ObjectId.
 fn field_value(column: &str, value: &Value) -> Bson {
     if column == "_id" {
         id_to_bson(value)
     } else {
         json_to_bson(value)
+    }
+}
+
+/// Convert filter values to BSON for a membership test (`$eq` as `$in`,
+/// `$in`, `$nin`). On `_id` each value contributes every reading its display
+/// allows ([`id_candidates`]), so a string `_id` that looks like an ObjectId is
+/// matched too instead of being read as one.
+fn field_values(column: &str, values: &[Value]) -> Vec<Bson> {
+    if column == "_id" {
+        values.iter().flat_map(id_candidates).collect()
+    } else {
+        values.iter().map(json_to_bson).collect()
     }
 }
 
@@ -1391,6 +1409,84 @@ fn count_ceiling(mode: CountMode) -> Option<Duration> {
     }
 }
 
+/// The stored `_id` one displayed `_id` stands for — [`resolve_ids`] for one.
+async fn resolve_id(coll: &mongodb::Collection<Document>, shown: &Value) -> AppResult<Bson> {
+    let mut ids = resolve_ids(coll, std::slice::from_ref(shown)).await?;
+    Ok(ids.swap_remove(0))
+}
+
+/// The stored `_id` each displayed `_id` in `shown` stands for, in order
+/// (ADR #154).
+///
+/// A displayed `_id` can be several stored ones ([`id_candidates`]): the
+/// 24-hex string a grid row carries is what both an `ObjectId` and a string of
+/// those characters look like. Rather than guess — the guess was always
+/// `ObjectId`, which made a string `_id` of that shape impossible to edit or
+/// delete — the collection is asked, once for every ambiguous value together,
+/// by `_id` and nothing else, so it is an index lookup. Unambiguous values
+/// (numbers, Extended JSON, a string no other type displays as) cost nothing.
+async fn resolve_ids(
+    coll: &mongodb::Collection<Document>,
+    shown: &[Value],
+) -> AppResult<Vec<Bson>> {
+    let ambiguous: Vec<Bson> = shown
+        .iter()
+        .map(id_candidates)
+        .filter(|c| c.len() > 1)
+        .flatten()
+        .collect();
+    let mut stored = Vec::new();
+    if !ambiguous.is_empty() {
+        let mut cursor = coll
+            .find(doc! { "_id": { "$in": ambiguous } })
+            .projection(doc! { "_id": 1 })
+            .await?;
+        while cursor.advance().await? {
+            if let Some(id) = cursor.deserialize_current()?.get("_id") {
+                stored.push(id.clone());
+            }
+        }
+    }
+    pick_ids(shown, &stored)
+}
+
+/// The pure half of [`resolve_ids`]: given the displayed `_id`s and the stored
+/// ones that exist among their candidates, the one each stands for.
+///
+/// - One candidate: that one, looked up or not.
+/// - None of them exists: the first, the reading `id_to_bson` gives — the
+///   write then matches nothing and reports zero, as it always has for a
+///   document that is gone.
+/// - Exactly one exists: that one, whatever its type.
+/// - Two exist: refused. The grid cannot tell those rows apart either (they
+///   display identically), so any choice would be a coin toss on a write.
+fn pick_ids(shown: &[Value], stored: &[Bson]) -> AppResult<Vec<Bson>> {
+    shown
+        .iter()
+        .map(|value| {
+            let mut readings = id_candidates(value);
+            if readings.len() == 1 {
+                return Ok(readings.swap_remove(0));
+            }
+            let mut present: Vec<&Bson> = readings.iter().filter(|r| stored.contains(r)).collect();
+            match present.len() {
+                0 => Ok(readings.swap_remove(0)),
+                1 => Ok(present.swap_remove(0).clone()),
+                _ => {
+                    let types: Vec<&str> = present.iter().map(|b| bson_type_name(b)).collect();
+                    Err(AppError::InvalidInput(format!(
+                        "_id {value} is ambiguous: this collection holds one document per type \
+                         ({}) that shows as that value, and nothing tells them apart here. \
+                         Address the one you mean from the query editor with a typed literal \
+                         (ObjectId(\"…\") or a quoted string).",
+                        types.join(", ")
+                    )))
+                }
+            }
+        })
+        .collect()
+}
+
 /// Update one field of one document addressed by `_id` (`$set`).
 pub async fn update_cell(
     conn: &MongoConn,
@@ -1402,7 +1498,7 @@ pub async fn update_cell(
 ) -> AppResult<u64> {
     let db = resolve_db(conn)?;
     let coll = db.collection::<Document>(collection);
-    let id = id_to_bson(id_value);
+    let id = resolve_id(&coll, id_value).await?;
     let new_value = string_to_bson(value, type_hint);
     let r = coll
         .update_one(doc! { "_id": id }, doc! { "$set": { field: new_value } })
@@ -1425,7 +1521,7 @@ pub async fn unset_field(
 ) -> AppResult<u64> {
     let db = resolve_db(conn)?;
     let coll = db.collection::<Document>(collection);
-    let id = id_to_bson(id_value);
+    let id = resolve_id(&coll, id_value).await?;
     let r = coll
         .update_one(doc! { "_id": id }, doc! { "$unset": { field: "" } })
         .await?;
@@ -1443,7 +1539,7 @@ pub async fn delete_rows(
     }
     let db = resolve_db(conn)?;
     let coll = db.collection::<Document>(collection);
-    let ids: Vec<Bson> = id_values.iter().map(id_to_bson).collect();
+    let ids = resolve_ids(&coll, id_values).await?;
     let r = coll.delete_many(doc! { "_id": { "$in": ids } }).await?;
     Ok(r.deleted_count)
 }
@@ -1518,9 +1614,14 @@ pub async fn apply_paste(
 ) -> AppResult<PasteOutcome> {
     let db = resolve_db(conn)?;
     let coll = db.collection::<Document>(collection);
-    let update_of = |s: &PasteSet| {
+    // Resolved before anything is written — and outside the transaction, which
+    // only needs to cover the writes: an ambiguous `_id` refuses the whole
+    // paste instead of failing it half-way on a standalone server.
+    let shown: Vec<Value> = sets.iter().map(|s| s.id.clone()).collect();
+    let ids = resolve_ids(&coll, &shown).await?;
+    let update_of = |(s, id): (&PasteSet, &Bson)| {
         (
-            doc! { "_id": id_to_bson(s.id) },
+            doc! { "_id": id.clone() },
             doc! { "$set": { s.field: string_to_bson(s.value, s.type_hint) } },
         )
     };
@@ -1529,8 +1630,8 @@ pub async fn apply_paste(
         let mut session = conn.client.start_session().await?;
         session.start_transaction().await?;
         let mut updated = 0;
-        for s in sets {
-            let (filter, update) = update_of(s);
+        for set in sets.iter().zip(&ids) {
+            let (filter, update) = update_of(set);
             match coll.update_one(filter, update).session(&mut session).await {
                 Ok(r) => updated += r.matched_count,
                 Err(e) => {
@@ -1568,8 +1669,8 @@ pub async fn apply_paste(
              this one were applied and the rest were not"
         ))
     };
-    for s in sets {
-        let (filter, update) = update_of(s);
+    for set in sets.iter().zip(&ids) {
+        let (filter, update) = update_of(set);
         match coll.update_one(filter, update).await {
             Ok(r) => updated += r.matched_count,
             Err(e) => return Err(stopped(updated + inserted, e)),
@@ -2336,6 +2437,102 @@ mod tests {
             matches!(list[0], Bson::ObjectId(_)),
             "expected an ObjectId, got {:?}",
             list[0]
+        );
+        // …and also as the string it might be (ADR #154).
+        assert_eq!(list[1], Bson::String(hex.into()));
+    }
+
+    fn id_filter(op: FilterOp, value: Value) -> Vec<ColumnFilter> {
+        vec![ColumnFilter {
+            column: "_id".to_string(),
+            op,
+            value,
+            value2: Value::Null,
+            values: Vec::new(),
+        }]
+    }
+
+    #[test]
+    fn equality_on_a_hex_id_matches_both_types_it_could_be() {
+        let hex = "65f1c2d3e4b5a60718293a4b";
+        let oid = mongodb::bson::oid::ObjectId::parse_str(hex).unwrap();
+        let f = build_filter(&id_filter(FilterOp::Eq, Value::from(hex)), None, &[]);
+        assert_eq!(f, doc! { "_id": { "$in": [oid, hex] } });
+        let f = build_filter(&id_filter(FilterOp::Ne, Value::from(hex)), None, &[]);
+        assert_eq!(f, doc! { "_id": { "$nin": [oid, hex] } });
+        // A range keeps the single ObjectId reading it always had.
+        let f = build_filter(&id_filter(FilterOp::Gt, Value::from(hex)), None, &[]);
+        assert_eq!(f, doc! { "_id": { "$gt": oid } });
+    }
+
+    #[test]
+    fn equality_on_an_unambiguous_id_stays_a_plain_match() {
+        let f = build_filter(&id_filter(FilterOp::Eq, serde_json::json!(7)), None, &[]);
+        assert_eq!(f, doc! { "_id": 7 });
+        let hex = "65f1c2d3e4b5a60718293a4b";
+        let oid = mongodb::bson::oid::ObjectId::parse_str(hex).unwrap();
+        let typed = serde_json::json!({ "$oid": hex });
+        let f = build_filter(&id_filter(FilterOp::Eq, typed), None, &[]);
+        assert_eq!(f, doc! { "_id": oid });
+        // Not `_id`: no second reading, a hex string is a string.
+        let mut other = id_filter(FilterOp::Eq, Value::from(hex));
+        other[0].column = "ref".into();
+        assert_eq!(build_filter(&other, None, &[]), doc! { "ref": hex });
+    }
+
+    /// What a write resolves a displayed `_id` to, given what the collection holds.
+    fn resolve_shown(shown: Value, stored: &[Bson]) -> AppResult<Bson> {
+        pick_ids(&[shown], stored).map(|mut v| v.swap_remove(0))
+    }
+
+    #[test]
+    fn a_write_addresses_each_id_type_by_what_is_stored() {
+        use mongodb::bson::{oid::ObjectId, Uuid};
+        let hex = "507f1f77bcf86cd799439011";
+        let oid = Bson::ObjectId(ObjectId::parse_str(hex).unwrap());
+        let string = Bson::String(hex.into());
+        let int = Bson::Int32(42);
+        let uuid = Bson::from(Uuid::parse_str("6c4dd3a4-1c9d-4f5a-9c9f-1d0f6c4dd3a4").unwrap());
+        for id in [&oid, &string, &int, &uuid] {
+            // The grid sends back exactly what it was shown.
+            let shown = bson_to_json(id);
+            assert_eq!(&resolve_shown(shown, std::slice::from_ref(id)).unwrap(), id);
+        }
+    }
+
+    #[test]
+    fn a_gone_document_falls_back_to_the_first_reading() {
+        let hex = "507f1f77bcf86cd799439011";
+        let oid = mongodb::bson::oid::ObjectId::parse_str(hex).unwrap();
+        // Nothing stored: the write matches nothing and reports zero, as before.
+        assert_eq!(
+            resolve_shown(Value::from(hex), &[]).unwrap(),
+            Bson::ObjectId(oid)
+        );
+    }
+
+    #[test]
+    fn two_stored_ids_that_display_alike_are_refused() {
+        let hex = "507f1f77bcf86cd799439011";
+        let oid = Bson::ObjectId(mongodb::bson::oid::ObjectId::parse_str(hex).unwrap());
+        let string = Bson::String(hex.into());
+        let err = resolve_shown(Value::from(hex), &[oid, string]).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("ambiguous"), "{text}");
+        assert!(text.contains("objectId, string"), "{text}");
+    }
+
+    #[test]
+    fn a_batch_resolves_each_id_on_its_own() {
+        let hex = "507f1f77bcf86cd799439011";
+        let other = "65f1c2d3e4b5a60718293a4b";
+        let oid_other = Bson::ObjectId(mongodb::bson::oid::ObjectId::parse_str(other).unwrap());
+        let shown = vec![Value::from(hex), Value::from(other), serde_json::json!(3)];
+        let stored = [Bson::String(hex.into()), oid_other.clone()];
+        let ids = pick_ids(&shown, &stored).unwrap();
+        assert_eq!(
+            ids,
+            vec![Bson::String(hex.into()), oid_other, Bson::Int32(3)]
         );
     }
 

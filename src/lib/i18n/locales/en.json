@@ -837,6 +837,7 @@
       "cellTitle": "Too large to load with the page. Open, copy or duplicate the row to load the whole document.",
       "load": "Load",
       "loadFailed": "Couldn't load the whole document",
+      "ambiguous": "Two documents show this same _id — one stores it as an ObjectId, the other as text — so the grid can't tell which row this is. Edit it from the query editor with ObjectId(\"…\") or a quoted string.",
       "gone": "The document no longer exists — it was deleted or its _id changed since the page loaded.",
       "noId": "This page has no _id column, so the document can't be read back."
     },

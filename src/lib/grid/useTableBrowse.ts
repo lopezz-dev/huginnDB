@@ -260,17 +260,24 @@ export function useTableBrowse({
           try {
             if (idIndex < 0) throw new Error(t("dataGrid.trimmed.noId"));
             const id = row[idIndex];
+            // `eq` on `_id` matches every type the displayed value could be
+            // (ADR #154), so two documents can answer — an ObjectId and a
+            // string with the same 24 hex digits. Ask for two to know, and
+            // refuse rather than merge the wrong one into this row.
             const loaded = await api.fetchTableData({
               connectionId,
               schema,
               table,
-              limit: 1,
+              limit: 2,
               offset: 0,
               filters: [{ column: "_id", op: "eq", value: id }],
               withCount: false,
             });
             if (loaded.rows.length === 0) {
               throw new Error(t("dataGrid.trimmed.gone"));
+            }
+            if (loaded.rows.length > 1) {
+              throw new Error(t("dataGrid.trimmed.ambiguous"));
             }
             const current = resultRef.current;
             if (!current) return row;

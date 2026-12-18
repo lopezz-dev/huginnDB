@@ -256,7 +256,18 @@ Tres cosas son deliberadas:
 - **Los valores cuya representación no se puede volver a interpretar no se
   editan en línea**: `Binary`, `DbPointer`, `MinKey`, `MaxKey`. La tabla muestra
   `Binary(Generic, 12 bytes)`, y guardar ese texto no es lo que nadie quiere. Su
-  salida es el selector de tipo, que escribe un valor nuevo del tipo elegido.
+  salida es el selector de tipo, que escribe un valor nuevo del tipo elegido. La
+  excepción es un UUID estándar: se muestra con su texto con guiones, aparece
+  con el tipo `UUID` y se edita como cualquier otro valor.
+
+**Un documento se encuentra por el `_id` que ves, sea del tipo que sea.** Un
+`ObjectId` y una cadena con los mismos 24 dígitos hexadecimales se ven iguales
+en la tabla. Por eso una edición, un borrado o un pegado preguntan a la
+colección cuál de los dos existe y escriben en ese. Lo mismo pasa con un `_id`
+UUID, de fecha o decimal mostrado como texto. Si la colección tiene *los dos*
+(un `ObjectId` y una cadena con los mismos dígitos), la tabla no puede
+distinguir esas dos filas y se niega en vez de elegir una: edítalas desde el
+editor de consultas con `ObjectId("…")` o con una cadena entre comillas.
 
 **Desplegar es un solo gesto, no uno por nivel.** Cada tarjeta de documento
 lleva un chevron junto al contador de campos que despliega (o pliega) todos los
@@ -396,7 +407,6 @@ Una **vista** no se puede renombrar — recréala con el nombre nuevo.
 | Exportar / importar `.sql` | No aplica. Una colección se exporta e importa como **JSON** (**Exportar colección (JSON)** en su menú contextual). |
 | Editor del validador `$jsonSchema` | Abierto en el roadmap. Leer y escribir el validador de una colección vía `collMod`. |
 | Transacciones multi-documento | Abierto. Necesita una `ClientSession` explícita a través de los helpers de CRUD; y un replica set en el servidor. |
-| `_id` con tipo garantizado | Abierto. Un `_id` de 24 caracteres hexadecimales se trata como `ObjectId`; un `_id` que sea una *cadena* de 24 hex es el único caso ambiguo. |
 | `explain` | Abierto. El editor de agregación previsualiza la salida pero no muestra el plan. |
 | `mongodb+srv://` por túnel SSH | Abierto. Ver «Conectar» arriba. |
 

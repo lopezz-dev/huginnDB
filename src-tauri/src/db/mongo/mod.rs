@@ -24,6 +24,8 @@
 //! single-port tunnel model can't represent — see the roadmap).
 
 pub mod aggregation;
+#[cfg(test)]
+mod id_live_tests;
 pub mod indexes;
 pub mod pulse;
 pub mod query;

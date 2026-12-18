@@ -152,6 +152,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **MongoDB: a document whose `_id` is a hex string can be edited and deleted
+  again — and so can one keyed by a UUID.** The grid shows an `ObjectId` as its
+  24 hex digits, and every write read any such string back as an `ObjectId`. A
+  document whose `_id` really was a string of that shape (a hash, an id from
+  another system) was out of reach: saving a cell changed nothing, and deleting
+  the row deleted nothing, with no error either way. The same was true of the
+  MCP connector's `update_cell` and `delete_rows`. A write now asks the
+  collection which of the possible `_id` types exists and uses that one, with
+  one quick lookup by `_id`. If a collection holds both an `ObjectId` and a
+  string with the same digits, the write is refused with a message instead of
+  picking one. A UUID `_id` showed as `Binary(Uuid, 16 bytes)`, which carries
+  no bytes to address it by. A standard UUID is now shown as its hyphenated
+  text and typed `UUID`, and it edits inline like any other value. Filtering
+  `_id` by a value (including *Filter by this value* and the load of a trimmed
+  row) matches every type that value could be. See ADR #154.
+
 - **MCP connector: a database named on a SQL connection is reached, not
   silently ignored.** On SQL Server, MySQL and Postgres the connector dropped a
   `database` argument without a word — `run_query` documented it as MongoDB
