@@ -178,8 +178,8 @@ pub async fn sample(conn: &MongoConn) -> AppResult<Vec<MetricSample>> {
 /// WiredTiger reports it as the reclaimable portion *of* `storageSize`, not
 /// something alongside it the way MySQL's `Data_free` sits outside
 /// `Data_length` — so `StorageItem::new` leaves it out of `total_bytes`
-/// rather than double-counting it (issue #163). Servers before 4.4 do not
-/// report it and simply read as zero.
+/// rather than double-counting it (issue #163). A server that does not report
+/// it reads as zero.
 pub async fn storage(conn: &MongoConn, limit: usize) -> AppResult<Vec<StorageItem>> {
     let db = crate::db::mongo::schema::resolve_db(conn)?;
     let db_name = db.name().to_string();

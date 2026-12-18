@@ -305,6 +305,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     as a free query; it now reads the parsed stages, so a join between two
     visible collections works there too.
 
+### Removed
+
+- **MongoDB 4.2 is no longer supported.** As announced in 1.39.0, this
+  release connects to MongoDB 4.4 or later only: the MongoDB driver is back on
+  its current line, which requires 4.4, and the notice shown when connecting
+  to an older server goes with it. A 4.2 (or older) server now fails to
+  connect with the driver's own message ("reports wire version 8, but this
+  version of the MongoDB Rust driver requires at least 9"). Versions of
+  HuginnDB already installed keep working against it; MongoDB 4.2 itself has
+  been out of support since April 2023.
+
 ## [1.40.1] — 2026-12-01
 
 ### Added

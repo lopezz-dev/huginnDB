@@ -845,10 +845,8 @@ fn field_values(column: &str, values: &[Value]) -> Vec<Bson> {
 /// `$convert`'s behaviour on these inputs is not something the docs spell out.
 ///
 /// **Server floor: MongoDB 4.2**, for `$regexMatch` (`$convert` and `$expr`
-/// landed earlier, in 4.0 and 3.6). The Rust driver's own floor is 4.0, so a
-/// 4.0/4.1 server — EOL since April 2022 — would now fail these three
-/// operators with an unknown-operator error instead of silently returning
-/// nothing.
+/// landed earlier, in 4.0 and 3.6) — below the 4.4 the driver itself
+/// requires, so every server the app can reach has all three.
 fn text_match_branches(column: &str, pattern: &str) -> Vec<Document> {
     let field = format!("${column}");
     vec![
@@ -1003,9 +1001,8 @@ pub async fn fetch_collection_data(conn: &MongoConn, q: &TableQuery) -> AppResul
     };
 
     // Trimmed first, when asked for. Any command error falls back to the plain
-    // `find`: a server older than 4.4 has no `$bsonSize`, and a document whose
-    // keys `$arrayToObject` refuses would otherwise make the collection
-    // unbrowsable. A fault of the user's own filter fails the `find` the same
+    // `find`: a document whose keys `$arrayToObject` refuses would otherwise
+    // make the collection unbrowsable. A fault of the user's own filter fails the `find` the same
     // way and surfaces from there, so nothing is hidden by the retry.
     if let Some(above) = q.trim_above.filter(|n| *n > 0) {
         match fetch_trimmed(&coll, q, filter.clone(), collation.clone(), above).await {

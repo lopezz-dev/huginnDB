@@ -328,6 +328,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     que mencionara `$lookup`; ahora lee las etapas interpretadas, así que un
     cruce entre dos colecciones visibles también funciona ahí.
 
+### Eliminado
+
+- **MongoDB 4.2 deja de estar soportado.** Como se anunció en la 1.39.0, esta
+  versión solo conecta con MongoDB 4.4 o posterior: el driver de MongoDB
+  vuelve a su línea actual, que exige la 4.4, y con él desaparece el aviso que
+  aparecía al conectar con un servidor más antiguo. Un servidor 4.2 (o
+  anterior) ya no conecta y muestra el mensaje del propio driver ("reports wire
+  version 8, but this version of the MongoDB Rust driver requires at least
+  9"). Las versiones de HuginnDB ya instaladas siguen funcionando con él;
+  MongoDB 4.2 no tiene soporte desde abril de 2023.
+
 ## [1.40.1] — 2026-12-01
 
 ### Añadido
