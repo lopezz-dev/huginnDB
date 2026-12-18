@@ -594,6 +594,12 @@ fn write_shell(b: &Bson, depth: usize, out: &mut String) {
             )),
         },
         Bson::Decimal128(d) => out.push_str(&format!("NumberDecimal(\"{d}\")")),
+        // A standard UUID has a constructor (mongosh's `UUID("…")`); every
+        // other Binary falls through to Extended JSON below.
+        Bson::Binary(bin) if binary_uuid(bin).is_some() => {
+            let uuid = binary_uuid(bin).expect("checked by the guard");
+            out.push_str(&format!("UUID(\"{uuid}\")"));
+        }
         // No constructor in the grammar — fall back to Extended JSON (see the
         // doc comment's "lossy fallback" note).
         other => {
@@ -708,6 +714,18 @@ mod tests {
         );
         // Either case: a hand-typed upper-case UUID is still one.
         assert!(id_candidates(&Value::from(UUID_TEXT.to_uppercase())).contains(&uuid_bson()));
+    }
+
+    #[test]
+    fn a_uuid_is_written_as_mongosh_source_that_reads_back() {
+        let text = bson_to_shell_text(&uuid_bson());
+        assert_eq!(text, format!("UUID(\"{UUID_TEXT}\")"));
+        assert_eq!(
+            super::super::shell::parse_relaxed_value(&text).unwrap(),
+            uuid_bson()
+        );
+        // Any other binary still has no constructor and stays Extended JSON.
+        assert!(bson_to_shell_text(&binary(vec![1, 2, 3])).contains("$binary"));
     }
 
     #[test]

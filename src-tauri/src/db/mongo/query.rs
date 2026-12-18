@@ -1475,11 +1475,12 @@ fn pick_ids(shown: &[Value], stored: &[Bson]) -> AppResult<Vec<Bson>> {
                 _ => {
                     let types: Vec<&str> = present.iter().map(|b| bson_type_name(b)).collect();
                     Err(AppError::InvalidInput(format!(
-                        "_id {value} is ambiguous: this collection holds one document per type \
-                         ({}) that shows as that value, and nothing tells them apart here. \
-                         Address the one you mean from the query editor with a typed literal \
-                         (ObjectId(\"…\") or a quoted string).",
-                        types.join(", ")
+                        "_id {value} is ambiguous: {} documents in this collection show that \
+                         same _id, stored as {}, so nothing was written. Change the one you \
+                         mean from the query editor, with a typed literal such as \
+                         ObjectId(\"…\") or a quoted string.",
+                        present.len(),
+                        types.join(" and ")
                     )))
                 }
             }
@@ -2519,7 +2520,7 @@ mod tests {
         let err = resolve_shown(Value::from(hex), &[oid, string]).unwrap_err();
         let text = err.to_string();
         assert!(text.contains("ambiguous"), "{text}");
-        assert!(text.contains("objectId, string"), "{text}");
+        assert!(text.contains("stored as objectId and string"), "{text}");
     }
 
     #[test]

@@ -166,7 +166,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   no bytes to address it by. A standard UUID is now shown as its hyphenated
   text and typed `UUID`, and it edits inline like any other value. Filtering
   `_id` by a value (including *Filter by this value* and the load of a trimmed
-  row) matches every type that value could be. See ADR #154.
+  row) matches every type that value could be. The query panel's *Result*
+  line writes a UUID as `UUID("…")`, which the query editor now reads (as
+  mongosh does), so the line can be copied into a query and run. See ADR #154.
 
 - **MCP connector: a database named on a SQL connection is reached, not
   silently ignored.** On SQL Server, MySQL and Postgres the connector dropped a

@@ -124,7 +124,7 @@ db.orders.find({ status: "open", total: { $gt: 100 } }).sort({ createdAt: -1 }).
 - **Relaxed JSON**: unquoted keys, single quotes, trailing commas, `//` and
   `/* */` comments.
 - **BSON constructors**: `ObjectId(…)`, `ISODate(…)` / `new Date(…)`,
-  `NumberLong/Int/Double/Decimal(…)`.
+  `NumberLong/Int/Double/Decimal(…)`, `UUID(…)`.
 
 **Several statements in one script.** As in `mongosh`, the `;` is optional: end a
 statement with one, or just start the next call on a new line. Each statement

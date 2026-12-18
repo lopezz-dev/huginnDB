@@ -181,7 +181,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   que encontrarlo. Ahora un UUID estándar se muestra con su texto con guiones y
   con el tipo `UUID`, y se edita en línea como cualquier otro valor. Filtrar
   `_id` por un valor (también *Filtrar por este valor* y la carga de una fila
-  recortada) encuentra todos los tipos que ese valor puede ser. Ver ADR #154.
+  recortada) encuentra todos los tipos que ese valor puede ser. La línea
+  *Resultado* del panel de consulta escribe un UUID como `UUID("…")`, que el
+  editor de consultas ahora entiende (igual que mongosh), así que esa línea se
+  puede copiar a una consulta y ejecutar. Ver ADR #154.
 
 - **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en
   vez de ignorarse en silencio.** En SQL Server, MySQL y Postgres el conector

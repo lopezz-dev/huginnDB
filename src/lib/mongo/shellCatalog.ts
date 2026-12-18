@@ -195,6 +195,7 @@ export const BSON_CONSTRUCTORS: ReadonlyArray<string> = [
   "NumberInt",
   "NumberDecimal",
   "NumberDouble",
+  "UUID",
 ];
 
 /** Query operators worth suggesting inside a filter document. Curated, not

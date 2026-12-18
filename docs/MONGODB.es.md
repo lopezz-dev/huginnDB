@@ -132,7 +132,7 @@ db.orders.find({ status: "open", total: { $gt: 100 } }).sort({ createdAt: -1 }).
 - **JSON relajado**: claves sin comillas, comillas simples, comas finales,
   comentarios `//` y `/* */`.
 - **Constructores BSON**: `ObjectId(…)`, `ISODate(…)` / `new Date(…)`,
-  `NumberLong/Int/Double/Decimal(…)`.
+  `NumberLong/Int/Double/Decimal(…)`, `UUID(…)`.
 
 **Varias sentencias en un script.** Igual que en `mongosh`, el `;` es opcional:
 termina una sentencia con uno, o empieza la siguiente llamada en una línea
