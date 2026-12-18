@@ -69,6 +69,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     app does not (see CONTRIBUTING). Its third-party code, the OpenVPN 3 core
     under MPL-2.0 among it, is listed in
     `src-tauri/vpn-agent/THIRD_PARTY.md`. Design: ADR #147.
+    
 - **VPN, second piece: where imported profiles are kept** (#373). Not visible
   in the app yet; the next pieces launch the agent and add the screens.
   Importing an `.ovpn` folds in the certificate and key files it names, so the
@@ -84,6 +85,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A profile's name is unique on the machine. A connection will name the VPN
     it goes through, and a shared origin carries only that name: each machine
     imports its own profile and credentials.
+    
 - **VPN, third piece: connections go through the VPN** (#373). Not visible in
   the app yet: the screens to choose a VPN and type the one-time code come
   next, and the installer does not ship the agent yet. A connection that names
@@ -98,6 +100,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The MCP connector on its own does not bring a VPN up: it says to open the
     app, and with the app open and the bridge on it uses the app's session.
     Design: ADR #149.
+    
 - **VPN, fourth piece: the installer carries the agent** (#373). `huginndb-vpn`
   is installed next to HuginnDB on Windows, Linux and macOS, with the licence
   texts of the code it contains (OpenVPN 3 under MPL-2.0, OpenSSL, and the
@@ -109,6 +112,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     a release refuses to bundle one that is still empty. The agent's C/C++
     libraries are built once and reused from a cache by CI and releases.
     Design: ADR #150.
+    
 - **VPN, last piece: choosing a VPN in the app** (#373). A connection can now
   go through an OpenVPN profile from the screens, with no VPN client,
   adapter or administrator rights.
@@ -130,6 +134,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The status bar shows the VPNs that are up, with their address, and can
     disconnect one. A VPN that drops says it is reconnecting, and says so
     again when it is back or if it ends.
+    
 - **MCP connector: the AI is told up front what the managed policy lets it
   do.** `list_connections` reported each connection's own MCP write policy,
   but not what the organization's policy narrows within it: fewer operations,
@@ -169,6 +174,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   row) matches every type that value could be. The query panel's *Result*
   line writes a UUID as `UUID("…")`, which the query editor now reads (as
   mongosh does), so the line can be copied into a query and run. See ADR #154.
+  
+- **A connections file that cannot be read is no longer erased.** If
+  `profiles.json` did not parse, or the system would not let HuginnDB open it
+  (no permission, or another program such as an antivirus or a sync client
+  holding it), the app started with an empty connection list, and the next
+  save of any connection wrote that list over the file, so every saved
+  connection was gone. Now the file is left exactly as it is: the connection
+  list says it could not be read, shows why and offers **Retry**, and saving a
+  connection is refused with the same explanation until the file can be read
+  again. The same applies to a file that becomes unreadable while the app is
+  running. Nothing is copied or moved aside. Once the file is fixed or
+  restored, **Retry** brings the connections back without restarting.
+
+- **With "reduce motion" turned on, a saved cell still says it saved.** The
+  short blue pulse that confirms an edit in the data grid, or a field in the
+  document list view, was switched off entirely when the operating system asks
+  for less motion — and since the stored value looks exactly like the one you
+  typed, those users had no sign that the write went through. Now the cell
+  gets a brief, still blue tint instead of the pulse: the confirmation stays
+  and the movement goes. The same applies to the highlight on a setting you
+  jump to from search. A test now lists every place that uses the pulse and
+  why, so it is added on purpose rather than by habit.
+
+- **Jumping to a setting from search scrolls to it, and the highlight goes
+  away.** Picking a result in the Preferences search opened the right section
+  but did not scroll: a setting further down stayed out of sight. The blue
+  ring meant to mark it for a moment also stayed on until you left the
+  section. Both now work as intended — the setting is brought into view and
+  lit for about a second and a half.
 
 - **MCP connector: a database named on a SQL connection is reached, not
   silently ignored.** On SQL Server, MySQL and Postgres the connector dropped a
@@ -191,6 +225,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     than an answer that ignored it.
   - SQLite refuses `database`; on MongoDB it is accepted alongside `schema`,
     which still names the database there. See `docs/MCP.md`.
+    
 - **MCP connector: with the app closed, a named database fits in the
   connector's budget.** The connection's own pool reserved the whole
   `--max-connections` budget for its server, so the session a call opens in
@@ -205,6 +240,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     one database, or the connection's own limit in HuginnDB when that is the
     one that binds. It offers a qualified table name only on MySQL and SQL
     Server, where one reaches another database.
+    
 - **MCP connector: a statement is no longer refused as a write when it is not
   one.** `run_query` answered "this one writes — call `run_write`" for
   statements that write nothing:

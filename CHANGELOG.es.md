@@ -78,6 +78,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     aplicación no (ver CONTRIBUTING). Su código de terceros, entre él el
     núcleo de OpenVPN 3 bajo MPL-2.0, está en
     `src-tauri/vpn-agent/THIRD_PARTY.md`. Diseño: ADR #147.
+    
 - **VPN, segunda pieza: dónde se guardan los perfiles importados** (#373).
   Aún no se ve en la aplicación; las siguientes piezas lanzan el agente y
   añaden las pantallas. Al importar un `.ovpn` se incorporan los ficheros de
@@ -94,6 +95,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   - El nombre de un perfil es único en el equipo. Una conexión nombrará la VPN
     por la que pasa, y un origen compartido lleva solo ese nombre: cada equipo
     importa su propio perfil y sus credenciales.
+    
 - **VPN, tercera pieza: las conexiones pasan por la VPN** (#373). Aún no se
   ve en la aplicación: las pantallas para elegir una VPN y escribir el código
   de un solo uso llegan después, y el instalador todavía no incluye el agente.
@@ -110,6 +112,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   - El conector MCP por sí solo no levanta una VPN: pide abrir la aplicación,
     y con la aplicación abierta y el puente activo usa su sesión. Diseño:
     ADR #149.
+    
 - **VPN, cuarta pieza: el instalador incluye el agente** (#373). `huginndb-vpn`
   se instala junto a HuginnDB en Windows, Linux y macOS, con los textos de
   licencia del código que contiene (OpenVPN 3 bajo MPL-2.0, OpenSSL y el
@@ -122,6 +125,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     `build.rs`, y un release se niega a empaquetar uno que siga vacío. Las
     librerías de C/C++ del agente se compilan una vez y CI y los releases
     las reutilizan desde una caché. Diseño: ADR #150.
+    
 - **VPN, última pieza: elegir una VPN desde la aplicación** (#373). Una
   conexión ya puede ir por un perfil OpenVPN desde las pantallas, sin cliente
   VPN, sin adaptador y sin permisos de administrador.
@@ -144,6 +148,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   - La barra de estado muestra las VPN activas, con su dirección, y permite
     desconectar una. Una VPN que se cae avisa de que está reconectando, y
     vuelve a avisar cuando se recupera o si termina.
+    
 - **Conector MCP: la IA sabe de antemano lo que le permite la política
   gestionada.** `list_connections` informaba de la política de escritura MCP
   de cada conexión, pero no de lo que la política de la organización recorta
@@ -185,6 +190,38 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
   *Resultado* del panel de consulta escribe un UUID como `UUID("…")`, que el
   editor de consultas ahora entiende (igual que mongosh), así que esa línea se
   puede copiar a una consulta y ejecutar. Ver ADR #154.
+  
+- **Un fichero de conexiones que no se puede leer ya no se borra.** Si
+  `profiles.json` no se podía interpretar, o el sistema no dejaba a HuginnDB
+  abrirlo (sin permisos, o porque otro programa, como un antivirus o un cliente
+  de sincronización, lo tenía abierto), la app arrancaba con la lista de
+  conexiones vacía y el siguiente guardado de cualquier conexión escribía esa
+  lista encima del fichero, con lo que se perdían todas las conexiones
+  guardadas. Ahora el fichero se deja exactamente como está: la lista de
+  conexiones dice que no se ha podido leer, explica por qué y ofrece
+  **Reintentar**, y guardar una conexión se rechaza con la misma explicación
+  hasta que el fichero se pueda leer otra vez. Lo mismo vale para un fichero
+  que deja de poder leerse con la app abierta. No se copia ni se aparta nada.
+  Cuando el fichero se arregla o se restaura, **Reintentar** recupera las
+  conexiones sin reiniciar.
+
+- **Con «reducir movimiento» activado, una celda guardada sigue diciendo que
+  se ha guardado.** El breve destello azul que confirma una edición en la
+  rejilla de datos, o en un campo de la vista de lista de documentos, se
+  apagaba del todo cuando el sistema operativo pide menos movimiento, y como el
+  valor guardado se ve igual que el que has escrito, esos usuarios no tenían
+  ninguna señal de que la escritura hubiera llegado. Ahora la celda recibe un
+  tinte azul breve y quieto en lugar del destello: la confirmación se queda y
+  el movimiento se va. Lo mismo vale para el resaltado de un ajuste al que
+  saltas desde la búsqueda. Un test lista ahora cada sitio que usa el destello
+  y por qué, para que se añada a propósito y no por costumbre.
+
+- **Saltar a un ajuste desde la búsqueda lo muestra, y el resaltado se va.**
+  Elegir un resultado en la búsqueda de Preferencias abría la sección correcta
+  pero no se desplazaba: un ajuste más abajo seguía fuera de la vista. El
+  anillo azul que debía marcarlo un momento tampoco se iba hasta salir de la
+  sección. Ahora las dos cosas funcionan como debían: el ajuste aparece en
+  pantalla y queda resaltado durante un segundo y medio.
 
 - **Conector MCP: una base de datos nombrada en una conexión SQL se usa, en
   vez de ignorarse en silencio.** En SQL Server, MySQL y Postgres el conector
@@ -208,6 +245,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     no una respuesta que lo ignoró.
   - SQLite rechaza `database`; en MongoDB se acepta junto a `schema`, que
     sigue nombrando allí la base. Ver `docs/MCP.md`.
+    
 - **Conector MCP: con la app cerrada, una base de datos nombrada cabe en el
   presupuesto del conector.** El pool de la propia conexión reservaba todo el
   presupuesto de `--max-connections` para su servidor, así que la sesión que
@@ -222,6 +260,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/) y el p
     y una base, o el límite propio de la conexión en HuginnDB cuando es ese
     el que manda. Solo propone un nombre de tabla cualificado en MySQL y SQL
     Server, donde sirve para llegar a otra base.
+    
 - **Conector MCP: una sentencia ya no se rechaza como escritura cuando no lo
   es.** `run_query` respondía «this one writes — call `run_write`» ante
   sentencias que no escriben nada:

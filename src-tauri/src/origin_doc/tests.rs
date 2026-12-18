@@ -3,7 +3,7 @@
 //! Every one of these is pure: no disk, no keychain, no `AppState`. That is not
 //! a stylistic preference — `state_file::path` resolves through the developer's
 //! real config directory under `cargo test`, so a test that reaches
-//! `store::save_profiles` (or constructs `AppState`) overwrites their own saved
+//! `store::ProfilesFile::save` (or constructs `AppState`) overwrites their own saved
 //! connections. See convention #52 for the time that happened.
 
 use super::*;

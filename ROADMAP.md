@@ -271,14 +271,25 @@ pushing a count down. Worth naming individually:
   should not have to hand-roll a `Button` to say it. The button migrated, and
   its accessible name now carries the subset count the dot only shows.
 
-**Token adoption.** The design tokens exist and are almost unused:
-`brand-flash` (the "short blue pulse on a completed action" the visual brief
-asked for) has **two** call sites in the whole app, and the 180/220 ms motion
-band has **three** between both ends. This is the same shape as the class above
-one level down — a vocabulary written and then not spoken. The work is not
-"add animations": it is deciding which completions deserve confirmation at all,
-then either adopting the token or deleting it. A token with two uses is not a
-system.
+**Token adoption.** The design tokens exist and are almost unused: the
+180/220 ms motion band has **three** call sites between both ends. This is the
+same shape as the class above one level down — a vocabulary written and then
+not spoken. The work is not "add animations": it is deciding which transitions
+deserve motion at all, then either adopting the token or deleting it.
+
+- ~~`brand-flash` has two call sites~~ — **closed in 1.41.** The count was
+  three, not two: a saved cell in `GridRow`, a saved field in
+  `DocumentListView` (both through `useSavedCellFlash`) and the
+  arrive-here highlight in `PrefRow`. The decision was already written —
+  convention #61 says a pulse confirms only what the screen cannot (an
+  in-place write, where stored and typed look alike), and a jump to something
+  off-screen is the one other thing it may say — so the token was kept, not
+  spread, and the three are now classified with their reason in
+  `src/lib/brandFlash.contract.test.ts`, which refuses a fourth that is not.
+  What the audit did find was a real gap: the global reduced-motion rule
+  collapsed the pulse to nothing, so a user with "reduce motion" on had no
+  sign a write had landed. It is now a still tint under
+  `prefers-reduced-motion` (`src/index.css`), and the test pins that too.
 
 ~~**Discoverability of the grid's sizing gestures.**~~ — **closed.** "Fit to
 content" and "fit to visible width" are `fitColumnsToContent` /
