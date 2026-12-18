@@ -62,7 +62,11 @@ export function PrefRow({
   const inGroup = useContext(PrefGroupContext);
   const highlightPrefId = useSettingsDialog((s) => s.highlightPrefId);
   const clearHighlight = useSettingsDialog((s) => s.clearHighlight);
-  const [flashing, setFlashing] = useState(false);
+  // Which arrival this is (0 = none on screen). A counter rather than a
+  // boolean so a second jump to the row while it is still lit re-runs the
+  // scroll and restarts the timer below instead of being a no-op.
+  const [arrival, setArrival] = useState(0);
+  const flashing = arrival > 0;
   const ref = useRef<HTMLDivElement>(null);
 
   const path = prefId ? resettablePath(prefId) : null;
@@ -77,21 +81,34 @@ export function PrefRow({
   // Consume the request as soon as it lands: clearing the store immediately
   // (rather than after the timeout) keeps the flash tied to the navigation that
   // asked for it, so re-opening the same section later doesn't replay it.
+  //
+  // Consuming and acting are two effects on purpose. `clearHighlight()` changes
+  // `highlightPrefId`, which is this effect's own dependency, so anything it
+  // scheduled would be torn down by its own cleanup on the very next render:
+  // when the scroll frame and the timer lived here, the frame was cancelled
+  // before it ran (a jump to a row below the fold left it there) and the
+  // timer never fired (the ring stayed on until the section unmounted).
   useEffect(() => {
     if (!prefId || highlightPrefId !== prefId) return;
     clearHighlight();
-    setFlashing(true);
+    setArrival((n) => n + 1);
+  }, [prefId, highlightPrefId, clearHighlight]);
+
+  // Keyed on the arrival alone, which nothing here changes until the timer
+  // does, so neither the frame nor the timer is cancelled early.
+  useEffect(() => {
+    if (arrival === 0) return;
     // The section pane has just mounted; wait a frame so the scroll lands on a
     // laid-out element rather than a zero-height one.
     const raf = requestAnimationFrame(() =>
       ref.current?.scrollIntoView({ block: "center", behavior: "smooth" }),
     );
-    const timer = window.setTimeout(() => setFlashing(false), FLASH_MS);
+    const timer = window.setTimeout(() => setArrival(0), FLASH_MS);
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [prefId, highlightPrefId, clearHighlight]);
+  }, [arrival]);
 
   const resetLabel = (() => {
     if (!path) return "";
