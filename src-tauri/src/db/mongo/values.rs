@@ -21,8 +21,10 @@
 //! Tradeoff (mirrors gotcha #17's content-over-type philosophy): because display
 //! is lossy for type, the edit path leans on a `column_type` hint
 //! ([`string_to_bson`]) the same way `update_cell`'s MySQL `BIT` `CAST` does
-//! (gotcha #15). An `_id` that is a genuine 24-hex-char *string* is the one
-//! ambiguous case on write — see [`id_to_bson`].
+//! (gotcha #15). An `_id` has no such hint — the grid addresses a row by its
+//! displayed values (ADR #7) — so a displayed `_id` is inverted as a *set* of
+//! readings ([`id_candidates`]) and a write asks the collection which one
+//! exists, rather than guessing (ADR #154).
 
 use mongodb::bson::{Bson, Decimal128, Document};
 use serde_json::{Map, Number, Value};
@@ -49,11 +51,18 @@ pub fn bson_to_json(b: &Bson) -> Value {
         Bson::Decimal128(d) => Value::String(d.to_string()),
         Bson::Array(a) => Value::Array(a.iter().map(bson_to_json).collect()),
         Bson::Document(d) => document_to_json(d),
-        Bson::Binary(bin) => Value::String(format!(
-            "Binary({:?}, {} bytes)",
-            bin.subtype,
-            bin.bytes.len()
-        )),
+        // A standard UUID is shown as one: its 16 bytes fit the display, the
+        // grid can edit it (`string_to_bson`'s `uuid` hint reads this form
+        // back), and an `_id` that is a UUID can be addressed at all — the
+        // generic label below says nothing about the bytes.
+        Bson::Binary(bin) => match binary_uuid(bin) {
+            Some(uuid) => Value::String(uuid.to_string()),
+            None => Value::String(format!(
+                "Binary({:?}, {} bytes)",
+                bin.subtype,
+                bin.bytes.len()
+            )),
+        },
         Bson::RegularExpression(re) => Value::String(format!("/{}/{}", re.pattern, re.options)),
         Bson::JavaScriptCode(c) => Value::String(c.clone()),
         Bson::JavaScriptCodeWithScope(c) => Value::String(c.code.clone()),
@@ -301,23 +310,115 @@ fn shorthand_timestamp(s: &str) -> Option<Bson> {
     }))
 }
 
-/// Reconstruct a primary-key (`_id`) value as BSON from its JSON display form.
+/// Every BSON value an `_id` could hold and still be displayed as `value` —
+/// the inverse of [`bson_to_json`], as a *set* (ADR #154).
 ///
-/// `_id` is overwhelmingly an `ObjectId`, which [`bson_to_json`] rendered as a
-/// 24-char hex string, so a string that parses as an `ObjectId` is treated as
-/// one. Otherwise the value round-trips through [`json_to_bson`] (numeric /
-/// string / compound `_id`). The one ambiguous case — a genuine `_id` that is a
-/// 24-hex-character *string* — is documented in the module header and deferred
-/// to the roadmap (typed `_id` round-trip).
-pub fn id_to_bson(value: &Value) -> Bson {
-    if let Value::String(s) = value {
-        if s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
-            if let Ok(oid) = mongodb::bson::oid::ObjectId::from_str(s) {
-                return Bson::ObjectId(oid);
+/// The display is lossy on purpose, so one displayed `_id` can stand for
+/// several stored ones: `"507f1f77bcf86cd799439011"` is what both an
+/// `ObjectId` and a string of those 24 characters look like. Picking one
+/// reading here is what made a genuine 24-hex string `_id` impossible to edit
+/// or delete. So nothing is picked: the caller either matches the whole set
+/// (a filter, `$in`) or asks the collection which member exists
+/// (`query::resolve_ids`, for a write).
+///
+/// - A one-key Extended JSON wrapper (`{"$oid": …}`, `{"$uuid": …}`,
+///   `{"$date": …}`, `{"$numberDecimal": …}`, …) names its type, so it is
+///   exactly one value. This is how a caller that knows the type — the
+///   query panel's typed filter, an MCP client — addresses a document
+///   without any lookup.
+/// - A string is always itself, and also: an `ObjectId` when it is 24 hex
+///   digits (either case, as before); a UUID (`Binary` subtype 4) when it is
+///   the hyphenated form; a `Date` or a `Decimal128` when it is *exactly* what
+///   [`bson_to_json`] renders that value as — so `"12"` is a candidate
+///   `Decimal128` but `"012"` is not.
+/// - Anything else — a number, a bool, `null`, a compound document — has one
+///   reading. Numbers need no more: MongoDB compares `Int32`, `Int64` and
+///   `Double` by value, so `{_id: 5}` already matches all three.
+///
+/// The first element is always the reading [`id_to_bson`] gives, which keeps
+/// a range comparison (`$gt`, `$lt`) exactly what it was. Never empty.
+///
+/// Not covered, because their display does not carry the value: a legacy
+/// UUID (subtype 3) or any other `Binary`, `MinKey`/`MaxKey`, and a compound
+/// `_id` whose fields are typed (`{user: ObjectId(…), day: Date(…)}` arrives
+/// as strings and is rebuilt as strings).
+pub fn id_candidates(value: &Value) -> Vec<Bson> {
+    if let Value::Object(map) = value {
+        if map.len() == 1 && map.keys().all(|k| k.starts_with('$')) {
+            if let Some(exact) = extjson(value.clone()) {
+                return vec![exact];
             }
         }
     }
-    json_to_bson(value)
+    let Value::String(s) = value else {
+        return vec![json_to_bson(value)];
+    };
+    let mut out = Vec::with_capacity(2);
+    if let Some(oid) = hex_object_id(s) {
+        out.push(Bson::ObjectId(oid));
+    }
+    out.push(Bson::String(s.clone()));
+    if let Some(uuid) = hyphenated_uuid(s) {
+        out.push(Bson::from(uuid));
+    }
+    if let Ok(dt) = mongodb::bson::DateTime::parse_rfc3339_str(s) {
+        if dt.try_to_rfc3339_string().is_ok_and(|shown| shown == *s) {
+            out.push(Bson::DateTime(dt));
+        }
+    }
+    if let Ok(d) = Decimal128::from_str(s) {
+        if d.to_string() == *s {
+            out.push(Bson::Decimal128(d));
+        }
+    }
+    out
+}
+
+/// The single most likely reading of a displayed `_id`: an `ObjectId` for 24
+/// hex digits, otherwise what [`json_to_bson`] makes of it. Only for a
+/// comparison that cannot take a set (`$gt`, `$lte`, a range); anything that
+/// addresses a document uses [`id_candidates`].
+pub fn id_to_bson(value: &Value) -> Bson {
+    id_candidates(value).swap_remove(0)
+}
+
+/// `s` as an `ObjectId`, when it is 24 hex digits.
+fn hex_object_id(s: &str) -> Option<mongodb::bson::oid::ObjectId> {
+    if s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        mongodb::bson::oid::ObjectId::from_str(s).ok()
+    } else {
+        None
+    }
+}
+
+/// `s` as a UUID, when it is the 8-4-4-4-12 hyphenated form [`bson_to_json`]
+/// renders one as (either case). The other spellings `Uuid::parse_str`
+/// accepts — braced, `urn:uuid:`, 32 bare hex digits — are not a display form,
+/// and a 32-hex-digit string is far more often just a string.
+fn hyphenated_uuid(s: &str) -> Option<mongodb::bson::Uuid> {
+    let b = s.as_bytes();
+    let shaped = b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    if shaped {
+        mongodb::bson::Uuid::parse_str(s).ok()
+    } else {
+        None
+    }
+}
+
+/// The standard UUID a `Binary` holds, when it holds one: subtype 4 and 16
+/// bytes. Subtype 3 is not read — its byte order depends on which legacy
+/// driver wrote it, so any rendering would be a guess.
+fn binary_uuid(bin: &mongodb::bson::Binary) -> Option<mongodb::bson::Uuid> {
+    use mongodb::bson::spec::BinarySubtype;
+    if bin.subtype != BinarySubtype::Uuid {
+        return None;
+    }
+    let bytes: [u8; 16] = bin.bytes.as_slice().try_into().ok()?;
+    Some(mongodb::bson::Uuid::from_bytes(bytes))
 }
 
 /// Short, lowercase BSON type name used by the schema explorer's column list
@@ -328,6 +429,9 @@ pub fn bson_type_name(b: &Bson) -> &'static str {
         Bson::String(_) => "string",
         Bson::Document(_) => "document",
         Bson::Array(_) => "array",
+        // The name the grid's type picker already uses for a UUID, and the
+        // hint `string_to_bson` reads the hyphenated display form back with.
+        Bson::Binary(bin) if binary_uuid(bin).is_some() => "uuid",
         Bson::Binary(_) => "binary",
         Bson::ObjectId(_) => "objectId",
         Bson::Boolean(_) => "bool",
@@ -490,6 +594,12 @@ fn write_shell(b: &Bson, depth: usize, out: &mut String) {
             )),
         },
         Bson::Decimal128(d) => out.push_str(&format!("NumberDecimal(\"{d}\")")),
+        // A standard UUID has a constructor (mongosh's `UUID("…")`); every
+        // other Binary falls through to Extended JSON below.
+        Bson::Binary(bin) if binary_uuid(bin).is_some() => {
+            let uuid = binary_uuid(bin).expect("checked by the guard");
+            out.push_str(&format!("UUID(\"{uuid}\")"));
+        }
         // No constructor in the grammar — fall back to Extended JSON (see the
         // doc comment's "lossy fallback" note).
         other => {
@@ -555,6 +665,147 @@ pub(crate) fn binary(bytes: Vec<u8>) -> Bson {
 mod tests {
     use super::*;
     use mongodb::bson::oid::ObjectId;
+
+    const UUID_TEXT: &str = "6c4dd3a4-1c9d-4f5a-9c9f-1d0f6c4dd3a4";
+
+    fn uuid_bson() -> Bson {
+        Bson::from(mongodb::bson::Uuid::parse_str(UUID_TEXT).unwrap())
+    }
+
+    #[test]
+    fn a_hex_string_id_could_be_an_object_id_or_a_string() {
+        let hex = "507f1f77bcf86cd799439011";
+        let oid = ObjectId::from_str(hex).unwrap();
+        // ObjectId first: it is the reading a range comparison keeps.
+        assert_eq!(
+            id_candidates(&Value::from(hex)),
+            vec![Bson::ObjectId(oid), Bson::String(hex.into())]
+        );
+        assert_eq!(id_to_bson(&Value::from(hex)), Bson::ObjectId(oid));
+    }
+
+    #[test]
+    fn a_plain_string_or_a_number_id_has_one_reading() {
+        assert_eq!(
+            id_candidates(&Value::from("order-17")),
+            vec![Bson::String("order-17".into())]
+        );
+        // MongoDB compares numbers by value across Int32/Int64/Double, so one
+        // reading already matches all three.
+        assert_eq!(id_candidates(&serde_json::json!(42)), vec![Bson::Int32(42)]);
+        assert_eq!(
+            id_candidates(&serde_json::json!(5_000_000_000i64)),
+            vec![Bson::Int64(5_000_000_000)]
+        );
+    }
+
+    #[test]
+    fn a_uuid_is_shown_hyphenated_typed_uuid_and_read_back() {
+        let shown = bson_to_json(&uuid_bson());
+        assert_eq!(shown, Value::from(UUID_TEXT));
+        assert_eq!(bson_type_name(&uuid_bson()), "uuid");
+        assert_eq!(bson_type_tree(&uuid_bson()), Value::from("uuid"));
+        // The grid edits it through the `uuid` hint it is now typed with.
+        assert_eq!(string_to_bson(Some(UUID_TEXT), Some("uuid")), uuid_bson());
+        // And as an `_id`, the display is a string or that UUID.
+        assert_eq!(
+            id_candidates(&shown),
+            vec![Bson::String(UUID_TEXT.into()), uuid_bson()]
+        );
+        // Either case: a hand-typed upper-case UUID is still one.
+        assert!(id_candidates(&Value::from(UUID_TEXT.to_uppercase())).contains(&uuid_bson()));
+    }
+
+    #[test]
+    fn a_uuid_is_written_as_mongosh_source_that_reads_back() {
+        let text = bson_to_shell_text(&uuid_bson());
+        assert_eq!(text, format!("UUID(\"{UUID_TEXT}\")"));
+        assert_eq!(
+            super::super::shell::parse_relaxed_value(&text).unwrap(),
+            uuid_bson()
+        );
+        // Any other binary still has no constructor and stays Extended JSON.
+        assert!(bson_to_shell_text(&binary(vec![1, 2, 3])).contains("$binary"));
+    }
+
+    #[test]
+    fn other_binaries_keep_their_opaque_label() {
+        use mongodb::bson::{spec::BinarySubtype, Binary};
+        let legacy = Bson::Binary(Binary {
+            subtype: BinarySubtype::UuidOld,
+            bytes: vec![7; 16],
+        });
+        assert_eq!(
+            bson_to_json(&legacy),
+            Value::from("Binary(UuidOld, 16 bytes)")
+        );
+        assert_eq!(bson_type_name(&legacy), "binary");
+        // A subtype-4 value that is not 16 bytes is not a UUID either.
+        let short = Bson::Binary(Binary {
+            subtype: BinarySubtype::Uuid,
+            bytes: vec![7; 4],
+        });
+        assert_eq!(bson_type_name(&short), "binary");
+        assert_eq!(bson_type_name(&binary(vec![1, 2, 3])), "binary");
+    }
+
+    #[test]
+    fn extended_json_names_exactly_one_id() {
+        let hex = "507f1f77bcf86cd799439011";
+        assert_eq!(
+            id_candidates(&serde_json::json!({ "$oid": hex })),
+            vec![Bson::ObjectId(ObjectId::from_str(hex).unwrap())]
+        );
+        assert_eq!(
+            id_candidates(&serde_json::json!({ "$uuid": UUID_TEXT })),
+            vec![uuid_bson()]
+        );
+        // A document `_id` that merely has a `$`-free key is a document.
+        assert_eq!(
+            id_candidates(&serde_json::json!({ "a": 1 })),
+            vec![Bson::Document(mongodb::bson::doc! { "a": 1 })]
+        );
+    }
+
+    #[test]
+    fn a_date_or_decimal_id_is_a_candidate_only_for_its_exact_display() {
+        let dt = mongodb::bson::DateTime::from_millis(1_704_067_200_000);
+        let shown = bson_to_json(&Bson::DateTime(dt));
+        assert_eq!(
+            id_candidates(&shown),
+            vec![
+                Bson::String(shown.as_str().unwrap().into()),
+                Bson::DateTime(dt)
+            ]
+        );
+
+        let d = Decimal128::from_str("12.50").unwrap();
+        let shown = bson_to_json(&Bson::Decimal128(d));
+        assert!(id_candidates(&shown).contains(&Bson::Decimal128(d)));
+        // "012" is no decimal's display, so it stays a string.
+        assert_eq!(
+            id_candidates(&Value::from("012")),
+            vec![Bson::String("012".into())]
+        );
+    }
+
+    #[test]
+    fn every_addressable_id_is_among_the_readings_of_its_own_display() {
+        let ids = [
+            Bson::ObjectId(ObjectId::from_str("507f1f77bcf86cd799439011").unwrap()),
+            Bson::String("507f1f77bcf86cd799439011".into()),
+            Bson::String("order-17".into()),
+            Bson::Int32(7),
+            Bson::Int64(9_007_199_254_740_993),
+            uuid_bson(),
+            Bson::DateTime(mongodb::bson::DateTime::from_millis(1_704_067_200_123)),
+            Bson::Decimal128(Decimal128::from_str("0.1").unwrap()),
+        ];
+        for id in ids {
+            let readings = id_candidates(&bson_to_json(&id));
+            assert!(readings.contains(&id), "{id:?} not among {readings:?}");
+        }
+    }
 
     #[test]
     fn objectid_renders_as_hex_and_round_trips() {

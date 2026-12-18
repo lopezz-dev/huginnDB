@@ -210,14 +210,31 @@ View and edit a collection's `$jsonSchema` validator.
   from `listCollections` options.
 
 ### 3. Typed `_id` round-trip
-Today a displayed `_id` is reconstructed heuristically (a 24-hex-char string is
-treated as an `ObjectId`). A genuine 24-hex-character *string* `_id` is the one
-ambiguous case.
-- **Why deferred:** display renders `ObjectId` as a bare hex string for
-  readability (`bson_to_json`); making it unambiguous on write needs the field's
-  `_id` BSON type threaded into `update_cell`/`delete_rows`.
-- **Hook:** carry the `_id` type from `infer_columns` into the edit payload, or
-  tag `_id` cells with Extended JSON in the result.
+✅ **Shipped (1.41.0)** — but neither of the two hooks this item proposed. A
+displayed `_id` is no longer *reconstructed*: it is *resolved* (ADR #154).
+`values::id_candidates` returns every BSON value that displays as the given
+`_id` (a 24-hex string is an `ObjectId` or a string; a hyphenated UUID is a
+string or a subtype-4 `Binary`; a date or decimal string is also that value when
+it is exactly its display). `query::resolve_ids` then asks the collection which
+one exists, in one `_id` lookup per write call. `update_cell`, `unset_field`,
+`delete_rows` and `apply_paste` (grid, list view, MCP and bridge alike) all go
+through it, and the `_id` equality filter matches the whole set. Two documents
+that display alike are refused instead of guessed.
+- **Why not thread the type from `infer_columns`:** the grid addresses a row by
+  its values (ADR #7), so every key consumer (delete, paste, `$unset`, the
+  trimmed-row load) and four commands, the bridge and two MCP tools would need a
+  new parallel member. An MCP client would still send the bare hex it read.
+- **Why not Extended JSON in the cell:** it changes the `_id` column, the
+  `browse_table` output, copy-as and the filter chips for everyone, and a
+  string's canonical EJSON is still a bare string.
+- **Also fixed on the way:** a UUID `_id` showed as `Binary(Uuid, 16 bytes)`,
+  with no bytes to address it by. A standard UUID now displays hyphenated and is
+  typed `uuid`, which also makes UUID fields editable inline.
+- **Still open:** a compound `_id` with typed fields
+  (`{user: ObjectId(…), day: Date(…)}`), legacy UUIDs (subtype 3), other
+  `Binary`, `MinKey`/`MaxKey` and `Timestamp` `_id`s. Their display does not
+  carry the value, so they remain unaddressable from the grid. The query editor
+  with a typed literal is the way to reach them.
 
 ### 4. Transactions / sessions
 Multi-document transactions (require a replica set).

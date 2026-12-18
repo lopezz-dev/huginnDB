@@ -69,6 +69,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     app does not (see CONTRIBUTING). Its third-party code, the OpenVPN 3 core
     under MPL-2.0 among it, is listed in
     `src-tauri/vpn-agent/THIRD_PARTY.md`. Design: ADR #147.
+    
 - **VPN, second piece: where imported profiles are kept** (#373). Not visible
   in the app yet; the next pieces launch the agent and add the screens.
   Importing an `.ovpn` folds in the certificate and key files it names, so the
@@ -84,6 +85,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A profile's name is unique on the machine. A connection will name the VPN
     it goes through, and a shared origin carries only that name: each machine
     imports its own profile and credentials.
+    
 - **VPN, third piece: connections go through the VPN** (#373). Not visible in
   the app yet: the screens to choose a VPN and type the one-time code come
   next, and the installer does not ship the agent yet. A connection that names
@@ -98,6 +100,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The MCP connector on its own does not bring a VPN up: it says to open the
     app, and with the app open and the bridge on it uses the app's session.
     Design: ADR #149.
+    
 - **VPN, fourth piece: the installer carries the agent** (#373). `huginndb-vpn`
   is installed next to HuginnDB on Windows, Linux and macOS, with the licence
   texts of the code it contains (OpenVPN 3 under MPL-2.0, OpenSSL, and the
@@ -109,6 +112,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     a release refuses to bundle one that is still empty. The agent's C/C++
     libraries are built once and reused from a cache by CI and releases.
     Design: ADR #150.
+    
 - **VPN, last piece: choosing a VPN in the app** (#373). A connection can now
   go through an OpenVPN profile from the screens, with no VPN client,
   adapter or administrator rights.
@@ -130,6 +134,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The status bar shows the VPNs that are up, with their address, and can
     disconnect one. A VPN that drops says it is reconnecting, and says so
     again when it is back or if it ends.
+    
 - **MCP connector: the AI is told up front what the managed policy lets it
   do.** `list_connections` reported each connection's own MCP write policy,
   but not what the organization's policy narrows within it: fewer operations,
@@ -152,6 +157,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **MongoDB: a document whose `_id` is a hex string can be edited and deleted
+  again — and so can one keyed by a UUID.** The grid shows an `ObjectId` as its
+  24 hex digits, and every write read any such string back as an `ObjectId`. A
+  document whose `_id` really was a string of that shape (a hash, an id from
+  another system) was out of reach: saving a cell changed nothing, and deleting
+  the row deleted nothing, with no error either way. The same was true of the
+  MCP connector's `update_cell` and `delete_rows`. A write now asks the
+  collection which of the possible `_id` types exists and uses that one, with
+  one quick lookup by `_id`. If a collection holds both an `ObjectId` and a
+  string with the same digits, the write is refused with a message instead of
+  picking one. A UUID `_id` showed as `Binary(Uuid, 16 bytes)`, which carries
+  no bytes to address it by. A standard UUID is now shown as its hyphenated
+  text and typed `UUID`, and it edits inline like any other value. Filtering
+  `_id` by a value (including *Filter by this value* and the load of a trimmed
+  row) matches every type that value could be. The query panel's *Result*
+  line writes a UUID as `UUID("…")`, which the query editor now reads (as
+  mongosh does), so the line can be copied into a query and run. See ADR #154.
+  
 - **A connections file that cannot be read is no longer erased.** If
   `profiles.json` did not parse, or the system would not let HuginnDB open it
   (no permission, or another program such as an antivirus or a sync client
@@ -202,6 +225,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     than an answer that ignored it.
   - SQLite refuses `database`; on MongoDB it is accepted alongside `schema`,
     which still names the database there. See `docs/MCP.md`.
+    
 - **MCP connector: with the app closed, a named database fits in the
   connector's budget.** The connection's own pool reserved the whole
   `--max-connections` budget for its server, so the session a call opens in
@@ -216,6 +240,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
     one database, or the connection's own limit in HuginnDB when that is the
     one that binds. It offers a qualified table name only on MySQL and SQL
     Server, where one reaches another database.
+    
 - **MCP connector: a statement is no longer refused as a write when it is not
   one.** `run_query` answered "this one writes — call `run_write`" for
   statements that write nothing:

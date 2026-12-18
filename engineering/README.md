@@ -36,7 +36,7 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 ## Index
 
 <!-- index:start -->
-153 entries: 124 ADRs, 19 gotchas, 10 conventions.
+154 entries: 125 ADRs, 19 gotchas, 10 conventions.
 
 | # | Type | Title | Status | Date |
 | - | ---- | ----- | ------ | ---- |
@@ -193,4 +193,5 @@ Files are named `<type>-NNN-<slug>.md` and live in the folder for their kind. Wh
 | 151 | ADR | [a `mongosh` script opened from a file runs once, in a tab of its own, through a one-shot `mongosh` — not in the terminal and not in the query editor](adr/adr-151-a-mongosh-script-runs-once-in-its-own-tab-not-in-the-terminal.md) | accepted | 2026-12-16 |
 | 152 | Gotcha | [Monaco's `javascript` language asks for the TypeScript worker as soon as a model exists, and the generic editor worker cannot stand in for it](gotchas/gotcha-152-monaco-javascript-mode-asks-for-a-worker-we-do-not-bundle.md) | active | 2026-12-16 |
 | 153 | ADR | [A dialog holding unsaved input asks before any gesture closes it](adr/adr-153-a-dirty-form-asks-before-any-close.md) | accepted | 2026-12-16 |
+| 154 | ADR | [A displayed MongoDB `_id` is resolved against the collection, never guessed](adr/adr-154-a-displayed-mongo-id-is-resolved-against-the-collection.md) | accepted | 2026-12-18 |
 <!-- index:end -->

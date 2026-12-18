@@ -270,3 +270,69 @@ describe("refresh", () => {
     expect(loadColumns).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("loading a trimmed row back by its _id (ADR #133, #154)", () => {
+  const hex = "507f1f77bcf86cd799439011";
+  const trimmedPage = (): QueryResult =>
+    ({
+      columns: [
+        { name: "_id", type_name: "objectId" },
+        { name: "blob", type_name: "array" },
+      ],
+      rows: [[hex, null]],
+      row_types: [["string", "array"]],
+      trimmed: [{ row: 0, column: 1, bytes: 1_500_000 }],
+    }) as unknown as QueryResult;
+  const loadedPage = (rows: unknown[][]): QueryResult =>
+    ({
+      columns: [
+        { name: "_id", type_name: "string" },
+        { name: "blob", type_name: "array" },
+      ],
+      rows,
+      row_types: rows.map(() => ["string", "array"]),
+    }) as unknown as QueryResult;
+
+  it("asks for two documents and loads the one that answers", async () => {
+    fetchTableData.mockResolvedValueOnce(trimmedPage());
+    const { result } = renderHook(() => useTableBrowse(base));
+    await waitFor(() => expect(result.current.result).not.toBeNull());
+    const row = result.current.result!.rows[0];
+
+    fetchTableData.mockResolvedValueOnce(loadedPage([[hex, [1, 2, 3]]]));
+    let loaded: unknown;
+    await act(async () => {
+      loaded = await result.current.trimmedRows.hydrate(row);
+    });
+    const call = fetchTableData.mock.calls.at(-1)![0];
+    expect(call).toMatchObject({
+      limit: 2,
+      filters: [{ column: "_id", op: "eq", value: hex }],
+    });
+    expect(loaded).toEqual([hex, [1, 2, 3]]);
+  });
+
+  it("refuses when an ObjectId and a string both answer to the same _id", async () => {
+    fetchTableData.mockResolvedValueOnce(trimmedPage());
+    const { result } = renderHook(() => useTableBrowse(base));
+    await waitFor(() => expect(result.current.result).not.toBeNull());
+    const row = result.current.result!.rows[0];
+
+    fetchTableData.mockResolvedValueOnce(
+      loadedPage([
+        [hex, [1]],
+        [hex, [2]],
+      ]),
+    );
+    await act(async () => {
+      await expect(result.current.trimmedRows.hydrate(row)).rejects.toThrow(
+        "dataGrid.trimmed.ambiguous",
+      );
+    });
+    expect(notifyError).toHaveBeenCalledWith("dataGrid.trimmed.loadFailed", {
+      description: "dataGrid.trimmed.ambiguous",
+    });
+    // The row on screen is left as it was.
+    expect(result.current.result!.rows[0]).toBe(row);
+  });
+});

@@ -10,7 +10,7 @@
 //! It is deliberately *not* a JavaScript engine — it understands a fixed set of
 //! collection methods and a relaxed-JSON argument grammar (unquoted keys, single
 //! quotes, trailing commas) plus the common BSON constructors (`ObjectId(...)`,
-//! `ISODate(...)`/`new Date(...)`, `NumberLong/Int/Double/Decimal(...)`). Those
+//! `ISODate(...)`/`new Date(...)`, `NumberLong/Int/Double/Decimal(...)`, `UUID(...)`). Those
 //! constructors are lowered to Extended JSON-shaped BSON via the same path as
 //! [`super::values::json_to_bson`], so the document model stays in one place.
 //!
@@ -982,6 +982,15 @@ impl<'a> Parser<'a> {
                     .map(Bson::Decimal128)
                     .map_err(|_| AppError::InvalidInput(format!("invalid NumberDecimal(\"{s}\")")))
             }
+            // mongosh's own spelling of a standard (subtype 4) UUID, and what
+            // `values::bson_to_shell_text` writes one as, so a filter on a UUID
+            // `_id` reads back from the query panel's *Result* line (ADR #154).
+            "UUID" => {
+                let s = bson_as_string(&first)?;
+                mongodb::bson::Uuid::parse_str(&s)
+                    .map(Bson::from)
+                    .map_err(|_| AppError::InvalidInput(format!("invalid UUID(\"{s}\")")))
+            }
             "NumberDouble" => {
                 let s = bson_as_string(&first)?;
                 s.parse::<f64>()
@@ -990,7 +999,7 @@ impl<'a> Parser<'a> {
             }
             other => Err(AppError::InvalidInput(format!(
                 "unsupported constructor `{other}(...)` (supported: ObjectId, ISODate/Date, \
-                 NumberLong, NumberInt, NumberDecimal, NumberDouble)"
+                 NumberLong, NumberInt, NumberDecimal, NumberDouble, UUID)"
             ))),
         }
     }

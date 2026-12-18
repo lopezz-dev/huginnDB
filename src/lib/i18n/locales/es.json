@@ -840,6 +840,7 @@
       "cellTitle": "Demasiado grande para cargarlo con la página. Abre, copia o duplica la fila para cargar el documento entero.",
       "load": "Cargar",
       "loadFailed": "No se ha podido cargar el documento entero",
+      "ambiguous": "Hay dos documentos que muestran este mismo _id: uno lo guarda como ObjectId y el otro como texto, así que el grid no sabe qué fila es esta. Edítalo desde el editor de consultas con ObjectId(\"…\") o con una cadena entre comillas.",
       "gone": "El documento ya no existe: se borró o cambió su _id desde que se cargó la página.",
       "noId": "Esta página no tiene la columna _id, así que el documento no se puede volver a leer."
     },
